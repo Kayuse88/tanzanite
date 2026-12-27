@@ -173,19 +173,19 @@ Certificates last at most seven days. Files are scoped to the session, including
 
 ## Write integration tests
 
-Run `tanzanite add testing` from the Host project. The CLI enables `testing` on the same `tanzanite` dependency under `[dev-dependencies]`. With Cargo resolver 2 or later, normal builds leave the test helpers disabled. The feature enables `host` even with default features disabled.
+Use `tanzanite` and `tanzanite-cli` 0.5.1 or later. Run `tanzanite add testing` from the Host project. The CLI enables `testing` on the same `tanzanite` dependency under `[dev-dependencies]`. With Cargo resolver 2 or later, normal builds leave the test helpers disabled. The feature enables `host` even with default features disabled.
 
-The published 0.5.0 release predates this feature. To try it from a checkout, use the CLI built from that checkout and the same SDK path in both dependency sections. For example, if the SDK checkout is next to the Host directory, use
+To enable the feature manually, use the same SDK version in both dependency sections.
 
 ```toml
 [dependencies]
-tanzanite = { path = "../tanzanite/crates/tanzanite" }
+tanzanite = "0.5.1"
 
 [dev-dependencies]
-tanzanite = { path = "../tanzanite/crates/tanzanite", features = ["testing"] }
+tanzanite = { version = "0.5.1", features = ["testing"] }
 ```
 
-When migrating, replace `use tanzanite_testing::{Host, TestApp};` with the import below and remove the old `tanzanite-testing` dev dependency once all tests use the new module.
+When migrating from `tanzanite-testing`, remove the old dev dependency and replace `use tanzanite_testing::{Host, TestApp};` with the import below. For a local checkout, use the same SDK path in both dependency sections.
 
 Build a fresh Host for each test. The background API starts the selected runtime with isolated controls, skips browser startup and keeps the process's signal handlers intact.
 

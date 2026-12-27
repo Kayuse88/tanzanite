@@ -546,7 +546,7 @@ Windows cross-compilation also supports the corresponding `*-pc-windows-gnullvm`
 | --- | --- | --- |
 | Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, individual feature checks, Clippy, workspace tests with all features and Python packaging tests. The dashboard runs its checks, tests and build in parallel. |
 | **Actions → Package and release Tanzanite → Run workflow** | [Package and release](.github/workflows/package.yml) | Release notes preview, workspace and packaging tests, a crates.io dry run, and a Host smoke test for each of the seven CLI archives. Nothing is published. |
-| Push a stable version tag such as `v0.5.0` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
+| Push a stable version tag such as `v0.5.1` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
 
 ### One-time setup
 
@@ -575,11 +575,11 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for d
 
 ### Release a version
 
-Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.5.0`, run
+Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.5.1`, run
 
 ```sh
-git tag -a v0.5.0 -m "Tanzanite v0.5.0"
-git push origin refs/tags/v0.5.0
+git tag -a v0.5.1 -m "Tanzanite v0.5.1"
+git push origin refs/tags/v0.5.1
 ```
 
 After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes, seven CLI archives and seven checksums once both crates are on crates.io and match the packaged checksums.
