@@ -35,7 +35,7 @@ pub(crate) struct Api {
     pub startup_complete: Arc<AtomicBool>,
     pub debug_languages: Arc<BTreeMap<String, &'static str>>,
     pub ca: Option<Arc<[u8]>>,
-    pub collector: Option<std::net::SocketAddr>,
+    pub(super) telemetry: super::telemetry::Collector,
     pub parameters: Arc<crate::host::parameters::Parameters>,
     pub inputs: Arc<crate::host::input::Inputs>,
     pub client: Client,
@@ -47,6 +47,7 @@ pub(crate) struct Api {
 
 pub(crate) fn router(api: Api, token: &str) -> Router {
     let bearer = format!("Bearer {token}");
+    let telemetry = api.telemetry.control();
     Router::new()
         .route("/v1/debug/targets", get(debug::targets))
         .route("/v1/resources", get(resources))
@@ -62,6 +63,7 @@ pub(crate) fn router(api: Api, token: &str) -> Router {
         .route("/v1/logs/{name}", get(logs))
         .route("/v1/stop", post(stop))
         .with_state(api)
+        .merge(telemetry)
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             let valid = request
                 .headers()

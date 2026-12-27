@@ -139,6 +139,39 @@ async fn check_and_stop_dashboard(
     ensure!(web["health"] == "Healthy");
     ensure!(web["endpoints"]["http"].is_string());
 
+    // The manual OTLP endpoint shown in Settings still writes to the Host's
+    // shared store. Both readers require their own session credentials.
+    client
+        .post(url.join("/v1/logs")?)
+        .json(
+            &serde_json::json!({"resourceLogs":[{"scopeLogs":[{"logRecords":[
+                {"body":{"stringValue":"manual export"}}
+            ]}]}]}),
+        )
+        .send()
+        .await?
+        .error_for_status()?;
+    let telemetry = url.join("/api/telemetry")?;
+    ensure!(client.get(telemetry.clone()).send().await?.status() == StatusCode::UNAUTHORIZED);
+    let dashboard: Value = client
+        .get(telemetry)
+        .header("x-tanzanite-token", token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let control: Value = client
+        .get(format!("http://{}/v1/otel/logs", session.address))
+        .bearer_auth(&session.token)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(control["logs"][0]["message"] == "manual export");
+    ensure!(control["logs"] == dashboard["logs"]);
+
     let origin = url.origin().ascii_serialization();
     let post = |run: &str, path: &str| {
         client

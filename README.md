@@ -133,7 +133,7 @@ The Host serves a [local dashboard](dashboard/README.md) on a dynamically assign
 | `tanzanite run` | Start the Host with the defaults above |
 | `tanzanite run --no-open` | Keep the dashboard available without opening a browser |
 | `tanzanite run --open` | Enable the dashboard and force the browser to open |
-| `tanzanite run --no-dashboard` | Disable the dashboard and its OTLP receiver |
+| `tanzanite run --no-dashboard` | Disable the dashboard and keep collecting OpenTelemetry |
 
 The default `host` feature of `tanzanite` includes the compiled SvelteKit UI and the HTTP server. No Node.js installation is required to run them.
 
@@ -141,9 +141,24 @@ The default `host` feature of `tanzanite` includes the compiled SvelteKit UI and
 
 Running `host.run().await` directly uses the same dashboard and runtime defaults. Cargo supplies the package directory for `cargo run -p <package>`. When launching a binary directly in a debugger, use the Host project directory as the working directory or set `TANZANITE_HOST_DIR`. The Host discovers its Cargo workspace so the CLI can find the session for `ps` and `logs`.
 
-The Host supplies local processes with `TANZANITE_RUN_ID`, `TANZANITE_RESOURCE_NAME`, `TANZANITE_HOST_DIR`, its compatibility alias `TANZANITE_APPHOST_DIR`, and `TANZANITE_WORKSPACE`. Microsoft DCP also supplies the selected `TANZANITE_DCP_PATH`. With the dashboard enabled, processes also get the token-free `TANZANITE_DASHBOARD_URL`, `OTEL_SERVICE_NAME` and OTLP/HTTP exporter defaults. Explicit resource settings, listening-port variables and existing exporter settings take precedence. Use `.otel_protocol(OtlpProtocol::Grpc)` for the local gRPC receiver. Dockerfile workloads also get a dedicated telemetry tunnel by default. Opt in to that tunnel on an image-based container with `.otel()`.
+The Host supplies local processes with `TANZANITE_RUN_ID`, `TANZANITE_RESOURCE_NAME`, `TANZANITE_HOST_DIR`, its compatibility alias `TANZANITE_APPHOST_DIR`, and `TANZANITE_WORKSPACE`. Microsoft DCP also supplies the selected `TANZANITE_DCP_PATH`. The Host sets `OTEL_SERVICE_NAME` and OTLP/HTTP exporter defaults using a dedicated loopback port. Only runs with the dashboard enabled supply the token-free `TANZANITE_DASHBOARD_URL`. Explicit resource settings, listening-port variables and existing exporter settings take precedence. Use `.otel_protocol(OtlpProtocol::Grpc)` for the local gRPC receiver. Dockerfile workloads also get a dedicated telemetry tunnel by default. Opt in to that tunnel on an image-based container with `.otel()`.
 
-To see structured logs, distributed traces and metrics, enable instrumentation and exporters in each service. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
+## Query OpenTelemetry
+
+Enable instrumentation and an OTLP exporter in each service. The Host collects telemetry even with `--no-dashboard` or `TANZANITE_DASHBOARD=0`. Use a CLI and Host built from this checkout for telemetry queries. The published 0.5.1 Host predates this API.
+
+```sh
+tanzanite otel logs api --severity error --since 5m
+tanzanite otel traces api --errors-only --limit 10 --json
+tanzanite otel spans --trace-id 1234567890abcdef1234567890abcdef
+tanzanite otel metrics api --name http.server.request.duration.mean
+```
+
+The optional service argument matches the exported `service.name`, which defaults to the resource name. Omit it to query all services. A trace includes spans from every participating service in the selected window. Copy the `traceId` from a trace summary into `otel spans --trace-id` or `otel logs --trace-id` to follow one request. Use `tanzanite logs api` for console output.
+
+Use `--name` to match an exact metric series. Histograms expose `.count` and, when a mean is available, `.mean`. The count point includes any distribution buckets in JSON output.
+
+All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--since` (such as `30s`, `5m` or `1h`) and `--limit` (1–2,000). They show the latest 100 matches in chronological order by default. A span query by trace ID defaults to 2,000. History resides in memory for the lifetime of the Host. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
 
 ## Define a Host
 
@@ -381,7 +396,7 @@ host.add_process("worker", "./worker")
 
 The worker receives `STORE_URL`. An external connection has no workload to wait for. Use `.env("DATABASE_URL", orders)` to choose a different variable name.
 
-**Secret handling.** The Host removes declared source keys from the environment inherited by workloads and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and dashboard telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
+**Secret handling.** The Host removes declared source keys from the environment inherited by workloads and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
 
 ### Health checks and startup dependencies
 
@@ -630,7 +645,7 @@ Packaged releases work with the default settings. You can use the following sett
 | `TANZANITE_RUNTIME_DIR` | Sets the user-specific absolute path for session registration files for running Hosts. |
 | `TANZANITE_RESOURCE_TIMEOUT_SECS` | Sets the timeout for network setup, each service or dependency-linked task including waits, and each resource command. Defaults to 120 seconds per operation. Standalone pre-start tasks have no time limit. |
 | `TANZANITE_TUNNEL_BASE_IMAGE` | Overrides the base image DCP uses to build its container-to-host tunnel client. Leave unset to use the DCP default. |
-| `TANZANITE_DASHBOARD` | Set to `0` to disable the dashboard and its OTLP receiver. Defaults to `1`. |
+| `TANZANITE_DASHBOARD` | Set to `0` to disable the dashboard. The Host continues to collect telemetry. Defaults to `1`. |
 | `TANZANITE_DASHBOARD_OPEN` | Set to `0` to suppress the browser or `1` to force it open. Unset uses [local dashboard defaults](#local-dashboard). CLI flags override environment settings. |
 
 ```sh

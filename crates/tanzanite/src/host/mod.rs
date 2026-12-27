@@ -25,6 +25,7 @@ mod parameters;
 mod redaction;
 mod running;
 mod runtime;
+mod telemetry;
 pub use running::RunningApplication;
 
 use std::collections::BTreeMap;

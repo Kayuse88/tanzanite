@@ -1,5 +1,5 @@
 //! Decode each wire format to the same generated OTLP types before projecting
-//! only the fields used by the dashboard.
+//! the fields shared by the dashboard and CLI.
 use std::fmt::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 

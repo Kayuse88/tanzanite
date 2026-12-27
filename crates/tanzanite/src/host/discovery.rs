@@ -30,20 +30,18 @@ impl Discovery {
         observed: &Observation,
         run_id: Uuid,
         host: &Path,
-        collector: Option<std::net::SocketAddr>,
+        collector: std::net::SocketAddr,
     ) -> Result<()> {
         let mut servers = BTreeSet::new();
         for consumer in &model.resources {
             if !matches!(consumer.kind, ResourceKindSpec::Container { .. }) {
                 continue;
             }
-            if let Some(address) =
-                collector.filter(|_| crate::host::environment::container_otel(consumer))
-            {
+            if crate::host::environment::container_otel(consumer) {
                 self.members.insert(consumer.name.clone());
                 if self.collector.is_none() {
                     let service = format!("otlp-{}", run_id.simple());
-                    client.collector_service(&service, address).await?;
+                    client.collector_service(&service, collector).await?;
                     servers.insert(service.clone());
                     self.collector = Some(service);
                 }
@@ -114,10 +112,7 @@ impl Discovery {
             .as_ref()
             .filter(|_| crate::host::environment::container_otel(spec))
         {
-            let port = self
-                .tunnels
-                .get(service)
-                .context("missing dashboard OTLP tunnel")?;
+            let port = self.tunnels.get(service).context("missing OTLP tunnel")?;
             env.push((
                 "OTEL_EXPORTER_OTLP_ENDPOINT".into(),
                 format!("http://{}:{port}", network::HOST_ALIAS),
@@ -376,7 +371,7 @@ cat <&3
                 &observed,
                 Uuid::new_v4(),
                 temp.path(),
-                Some(address),
+                address,
             )
             .await?;
         let spec = &model.resources[0];

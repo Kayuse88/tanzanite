@@ -119,7 +119,7 @@ mod tests {
             startup_complete: Default::default(),
             debug_languages: Default::default(),
             ca: None,
-            collector: None,
+            telemetry: crate::host::telemetry::Collector::new(parameters.redactor.clone()),
             parameters,
             client: Client::Rust(native),
             model: model.clone(),

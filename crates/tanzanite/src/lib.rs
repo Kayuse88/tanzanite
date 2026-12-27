@@ -130,7 +130,7 @@ pub struct ResourceSpec {
     pub health_policy: HealthPolicy,
     /// Opt in to a session certificate for HTTPS endpoints.
     pub dev_certificate: bool,
-    /// Use the dashboard's OTLP collector. Defaults to HTTP for local processes.
+    /// Use the Host's OTLP collector. Defaults to HTTP for local processes.
     pub otlp: Option<OtlpProtocol>,
     /// Deployment image for a process when exported to Compose.
     pub publish_image: Option<String>,

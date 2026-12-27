@@ -1,5 +1,4 @@
 //! Per-run dashboard. The CLI control socket and its bearer token stay private.
-mod telemetry;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -29,7 +28,6 @@ use crate::host::control::{Action, Api, ResourceView};
 
 pub(super) struct Dashboard {
     listener: TcpListener,
-    collector: TcpListener,
     origin: String,
     open: bool,
 }
@@ -47,19 +45,11 @@ impl Dashboard {
             .await
             .context("bind local dashboard")?;
         let origin = format!("http://{}", listener.local_addr()?);
-        let collector = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .await
-            .context("bind dashboard OTLP receiver")?;
         Ok(Some(Self {
             listener,
-            collector,
             origin,
             open,
         }))
-    }
-
-    pub(super) fn collector_address(&self) -> Result<std::net::SocketAddr> {
-        Ok(self.collector.local_addr()?)
     }
 
     pub(super) fn origin(&self) -> &str {
@@ -68,7 +58,7 @@ impl Dashboard {
 
     pub(super) async fn serve(self, api: Api, descriptor: &SessionDescriptor) -> Result<()> {
         let stop = api.stop.clone();
-        let collector = telemetry::Collector::new(api.parameters.redactor.clone());
+        let telemetry = api.telemetry.dashboard();
         let session = Session {
             api,
             id: descriptor.run_id.clone(),
@@ -97,7 +87,7 @@ impl Dashboard {
             )
             .route("/api/sessions/{id}/stop", post(shutdown))
             .with_state(Arc::new(session))
-            .merge(collector.dashboard())
+            .merge(telemetry)
             .merge(ui::router())
             .layer(middleware::from_fn_with_state(
                 Arc::new(Access {
@@ -111,10 +101,10 @@ impl Dashboard {
         if self.open {
             tokio::spawn(open_browser(url));
         }
-        tokio::select! {
-            result = axum::serve(self.listener, routes).with_graceful_shutdown(stop.clone().cancelled_owned()) => result.context("dashboard server stopped"),
-            result = axum::serve(self.collector, collector.ingestion()).with_graceful_shutdown(stop.cancelled_owned()) => result.context("OTLP receiver stopped")
-        }
+        axum::serve(self.listener, routes)
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .await
+            .context("dashboard server stopped")
     }
 }
 

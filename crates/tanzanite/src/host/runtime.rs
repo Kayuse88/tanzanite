@@ -1,6 +1,6 @@
 use std::env;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +24,7 @@ use crate::host::dashboard::Dashboard;
 use crate::host::discovery::Discovery;
 use crate::host::observe::{kind, terminal, Observation};
 use crate::host::parameters::Parameters;
+use crate::host::telemetry::Collector;
 use crate::service_name;
 use crate::Application;
 
@@ -93,10 +94,12 @@ async fn run_session(
     } else {
         Dashboard::bind(&model).await?
     };
-    let collector = dashboard
-        .as_ref()
-        .map(Dashboard::collector_address)
-        .transpose()?;
+    // Workloads (including container tunnels) can only reach ingestion on
+    // this port. Neither the control API nor the optional UI is served here.
+    let receiver = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .context("bind Host OTLP receiver")?;
+    let otlp = receiver.local_addr()?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let descriptor = SessionDescriptor {
         run_id: run_id.to_string(),
@@ -105,15 +108,13 @@ async fn run_session(
         token: Uuid::new_v4().to_string(),
         pid: std::process::id(),
     };
-    if let Some(addr) = collector {
-        crate::host::environment::otlp(&mut model, addr);
-    }
     crate::host::environment::configure_processes(
         &mut model,
         &descriptor.run_id,
         &current,
         &descriptor.workspace,
         dashboard.as_ref().map(Dashboard::origin),
+        otlp,
         |key| env::var_os(key).is_some(),
     );
     let mut directory_builder = tempfile::Builder::new();
@@ -157,7 +158,7 @@ async fn run_session(
             runtime,
             startup_complete: Default::default(),
             debug_languages,
-            collector,
+            telemetry: Collector::new(parameters.redactor.clone()),
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
             parameters: parameters.clone(),
             client: client.clone(),
@@ -188,7 +189,9 @@ async fn run_session(
             biased;
             _ = stop.cancelled() => Ok(()),
             result = dashboard_server => result,
-            result = run_resources(&api, &current, deadline, run_id, ready) => result,
+            result = axum::serve(receiver, api.telemetry.ingestion())
+                .with_graceful_shutdown(stop.clone().cancelled_owned()) => result.context("OTLP receiver stopped"),
+            result = run_resources(&api, &current, deadline, otlp, ready) => result,
             result = server => result,
             result = session.monitor() => result,
             signal = signals.join_next(), if !background => match signal {
@@ -351,7 +354,7 @@ async fn run_resources(
     api: &Api,
     current: &Path,
     deadline: Duration,
-    run_id: Uuid,
+    otlp: SocketAddr,
     ready: Option<tokio::sync::oneshot::Sender<Api>>,
 ) -> Result<()> {
     let mut discovery = Discovery::default();
@@ -378,7 +381,7 @@ async fn run_resources(
     .context("timed out creating services")??;
     timeout(
         deadline,
-        discovery.provision(model, client, observed, run_id, current, api.collector),
+        discovery.provision(model, client, observed, api.run_id, current, otlp),
     )
     .await
     .context("timed out preparing the container network and tunnels")??;

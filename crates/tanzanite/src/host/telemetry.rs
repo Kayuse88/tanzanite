@@ -1,6 +1,8 @@
-//! Local OTLP/HTTP and OTLP/gRPC receivers. Each dashboard keeps its own short history.
+//! Per-Host OTLP/HTTP and OTLP/gRPC ingestion, with a shared bounded history
+//! for the authenticated CLI and dashboard readers.
 mod convert;
 mod grpc;
+mod query;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +53,17 @@ struct History {
 }
 
 impl History {
+    fn recent(&self, since: f64) -> Vec<&Record> {
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|row| row.time >= since)
+            .collect();
+        rows.sort_by(|a, b| a.time.total_cmp(&b.time));
+        rows
+    }
+
     fn push(&mut self, record: Record) {
         self.buckets += record.buckets();
         self.rows.push_back(Arc::new(record));
@@ -86,6 +99,8 @@ impl Collector {
     }
 
     pub fn dashboard(&self) -> Router {
+        // Keep accepting manual HTTP exports to the dashboard URL. Automatic
+        // exporters always use the independent ingestion-only listener.
         Router::new()
             .route("/api/telemetry", get(snapshot))
             .with_state(self.store.clone())
@@ -99,6 +114,7 @@ impl Collector {
             .layer(DefaultBodyLimit::max(MAX_BYTES))
             .with_state(self.store.clone())
     }
+
     pub fn ingestion(&self) -> Router {
         self.http().merge(grpc::routes(self.clone()))
     }
@@ -133,15 +149,17 @@ async fn snapshot(
     // block incoming exporters or the Host's other async tasks.
     let data = store.lock().unwrap().clone();
     tokio::task::spawn_blocking(move || {
-        fn recent(series: &History, since: f64) -> Vec<&Value> {
-            let mut rows: Vec<_> = series.rows.iter().filter(|row| row.time >= since).collect();
-            rows.sort_by(|a, b| a.time.total_cmp(&b.time));
-            rows.into_iter().map(|row| &row.value).collect()
+        fn values(series: &History, since: f64) -> Vec<&Value> {
+            series
+                .recent(since)
+                .into_iter()
+                .map(|row| &row.value)
+                .collect()
         }
         Json(Snapshot {
-            logs: recent(&data.logs, since),
-            spans: recent(&data.spans, since),
-            metrics: recent(&data.metrics, since),
+            logs: values(&data.logs, since),
+            spans: values(&data.spans, since),
+            metrics: values(&data.metrics, since),
         })
         .into_response()
     })

@@ -49,7 +49,7 @@ Run `tanzanite run` in the project directory. For a long-running service, try [H
 
 Set the default with `Host::new().runtime(tanzanite::Runtime::Rust)` or `tanzanite::Runtime::Microsoft`. The `--runtime rust` or `--runtime microsoft` CLI option overrides `TANZANITE_RUNTIME`, which overrides the builder setting. Test fixtures and direct launches also read the environment variable. See [Choose a runtime](https://github.com/Kayuse88/tanzanite#choose-a-runtime).
 
-The dashboard opens automatically for local services. Use `tanzanite run --no-open` to skip the browser or `--no-dashboard` to disable the dashboard and telemetry receiver.
+The dashboard opens automatically for local services. Use `tanzanite run --no-open` to skip the browser or `--no-dashboard` to disable the dashboard. The Host continues to collect OpenTelemetry. Query instrumented services with `tanzanite otel logs`, `tanzanite otel traces`, `tanzanite otel spans` or `tanzanite otel metrics`. Add a service name and `--json` to filter the [results](https://github.com/Kayuse88/tanzanite#query-opentelemetry) for automation.
 
 After startup, use the dashboard’s **Resources** list or run `tanzanite stop web`, `tanzanite start web` or `tanzanite restart web` to control one service. Other services keep running and published addresses stay the same. One-off tasks are excluded. Starting or restarting a container can recreate it. Use a named volume or bind mount to keep data.
 

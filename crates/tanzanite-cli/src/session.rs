@@ -272,6 +272,37 @@ impl ActiveSession {
         checked(response).await
     }
 
+    pub async fn telemetry(
+        &self,
+        signal: &str,
+        filters: &[(&str, String)],
+    ) -> Result<Vec<serde_json::Value>> {
+        let response = self
+            .client
+            .get(host_url(self.descriptor.address, &["otel", signal])?)
+            .bearer_auth(&self.descriptor.token)
+            .query(filters)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .context("could not query Host telemetry")?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(output::error(
+                "unsupported_host",
+                "This Host does not support telemetry queries. Rebuild and restart it with a newer Tanzanite SDK.",
+            ));
+        }
+        let mut snapshot: serde_json::Map<String, serde_json::Value> = checked(response)
+            .await?
+            .json()
+            .await
+            .context("invalid Host telemetry response")?;
+        match snapshot.remove(signal) {
+            Some(serde_json::Value::Array(rows)) => Ok(rows),
+            _ => bail!("expected an array of {signal} from the Host"),
+        }
+    }
+
     pub fn summary(&self) -> serde_json::Value {
         let d = &self.descriptor;
         json!({"run_id":d.run_id, "pid":d.pid, "workspace":d.workspace,

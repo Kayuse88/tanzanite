@@ -55,34 +55,18 @@ pub(super) fn protocol(resource: &ResourceSpec) -> &'static str {
     }
 }
 
-pub(super) fn otlp(model: &mut AppModel, address: std::net::SocketAddr) {
-    for spec in &mut model.resources {
-        if matches!(spec.kind, ResourceKindSpec::Process { .. })
-            && spec.otlp == Some(OtlpProtocol::Grpc)
-            && !["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL"]
-                .iter()
-                .any(|key| spec.env.contains_key(*key) || env::var_os(key).is_some())
-        {
-            spec.env.insert(
-                "OTEL_EXPORTER_OTLP_ENDPOINT".into(),
-                format!("http://{address}").into(),
-            );
-            spec.env
-                .insert("OTEL_EXPORTER_OTLP_PROTOCOL".into(), "grpc".into());
-        }
-    }
-}
-
 pub(super) fn configure_processes(
     model: &mut AppModel,
     run_id: &str,
     host: &Path,
     workspace: &Path,
     dashboard: Option<&str>,
+    otlp: std::net::SocketAddr,
     inherited: impl Fn(&str) -> bool,
 ) {
     const ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
     const PROTOCOL: &str = "OTEL_EXPORTER_OTLP_PROTOCOL";
+    let collector = format!("http://{otlp}");
     let host = host.to_string_lossy();
     let workspace = workspace.to_string_lossy();
     for resource in &mut model.resources {
@@ -105,10 +89,8 @@ pub(super) fn configure_processes(
                 })
         };
         // Preserve a custom collector and its protocol as a pair, including gRPC.
-        let automatic = dashboard.is_some()
-            && resource.otlp != Some(OtlpProtocol::Disabled)
-            && !supplied(ENDPOINT)
-            && !supplied(PROTOCOL);
+        let enabled = resource.otlp != Some(OtlpProtocol::Disabled);
+        let automatic = enabled && !supplied(ENDPOINT) && !supplied(PROTOCOL);
         let defaults = [
             ("TANZANITE_RUN_ID", Some(run_id)),
             ("TANZANITE_HOST_DIR", Some(host.as_ref())),
@@ -119,10 +101,10 @@ pub(super) fn configure_processes(
             ("TANZANITE_DASHBOARD_URL", dashboard),
             (
                 "OTEL_SERVICE_NAME",
-                dashboard.map(|_| resource.name.as_str()),
+                enabled.then_some(resource.name.as_str()),
             ),
-            (ENDPOINT, dashboard.filter(|_| automatic)),
-            (PROTOCOL, automatic.then_some("http/protobuf")),
+            (ENDPOINT, automatic.then_some(collector.as_str())),
+            (PROTOCOL, automatic.then_some(protocol(resource))),
         ];
         let additions = defaults
             .into_iter()
@@ -150,8 +132,16 @@ mod tests {
             Path::new("host"),
             Path::new("workspace"),
             origin,
+            "127.0.0.1:4318".parse().unwrap(),
             inherited,
         );
+    }
+
+    fn literal(value: &EnvValue) -> &str {
+        match value {
+            EnvValue::Literal(v) => v,
+            _ => panic!("expected literal"),
+        }
     }
 
     #[test]
@@ -160,6 +150,10 @@ mod tests {
         app.add_process("web", "web")
             .env("TANZANITE_RESOURCE_NAME", "custom")
             .http_endpoint("TANZANITE_WORKSPACE");
+        app.add_process("grpc", "worker")
+            .otel_protocol(OtlpProtocol::Grpc);
+        app.add_process("disabled", "worker")
+            .otel_protocol(OtlpProtocol::Disabled);
         let mut model = app.model();
         configure(&mut model, None, |_| false);
         let vars = &model.resources[0].env;
@@ -169,7 +163,25 @@ mod tests {
         assert!(matches!(&vars["TANZANITE_RUN_ID"], EnvValue::Literal(id) if id == "run"));
         assert!(!vars.contains_key("TANZANITE_WORKSPACE"));
         assert!(!vars.contains_key("TANZANITE_DASHBOARD_URL"));
-        assert!(!vars.keys().any(|k| k.starts_with("OTEL_")));
+        assert_eq!(literal(&vars["OTEL_SERVICE_NAME"]), "web");
+        assert_eq!(
+            literal(&vars["OTEL_EXPORTER_OTLP_ENDPOINT"]),
+            "http://127.0.0.1:4318"
+        );
+        assert_eq!(
+            literal(&vars["OTEL_EXPORTER_OTLP_PROTOCOL"]),
+            "http/protobuf"
+        );
+        let grpc = &model.resources[1].env;
+        assert_eq!(
+            literal(&grpc["OTEL_EXPORTER_OTLP_ENDPOINT"]),
+            "http://127.0.0.1:4318"
+        );
+        assert_eq!(literal(&grpc["OTEL_EXPORTER_OTLP_PROTOCOL"]), "grpc");
+        assert!(!model.resources[2]
+            .env
+            .keys()
+            .any(|k| k.starts_with("OTEL_")));
     }
 
     #[test]
@@ -186,15 +198,13 @@ mod tests {
         app.add_container("cache", "redis");
         let mut model = app.model();
         configure(&mut model, Some(ORIGIN), |_| false);
-        fn literal(value: &EnvValue) -> &str {
-            match value {
-                EnvValue::Literal(v) => v,
-                _ => panic!("expected literal"),
-            }
-        }
         let web = &model.resources[0].env;
         assert_eq!(literal(&web["OTEL_SERVICE_NAME"]), "web");
-        assert_eq!(literal(&web["OTEL_EXPORTER_OTLP_ENDPOINT"]), ORIGIN);
+        assert_eq!(literal(&web["TANZANITE_DASHBOARD_URL"]), ORIGIN);
+        assert_eq!(
+            literal(&web["OTEL_EXPORTER_OTLP_ENDPOINT"]),
+            "http://127.0.0.1:4318"
+        );
         assert_eq!(
             literal(&web["OTEL_EXPORTER_OTLP_PROTOCOL"]),
             "http/protobuf"

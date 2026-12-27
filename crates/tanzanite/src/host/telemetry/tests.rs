@@ -305,13 +305,22 @@ async fn all_grpc_services_feed_the_same_redacted_history() -> anyhow::Result<()
     assert!(!snapshot.to_string().contains("synthetic-password"));
     assert_eq!(snapshot["spans"][0]["traceId"], TRACE);
     assert_eq!(snapshot["metrics"][0]["value"], 42.0);
-    let response = reqwest::Client::builder()
-        .no_proxy()
-        .build()?
-        .get(format!("{address}/api/telemetry"))
-        .send()
-        .await?;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let control = collector.control();
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    for signal in ["logs", "spans", "metrics"] {
+        let response = control
+            .clone()
+            .oneshot(Request::get(format!("/v1/otel/{signal}")).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let result: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), MAX_BYTES).await?)?;
+        assert_eq!(result[signal], snapshot[signal]);
+    }
+    for path in ["/api/telemetry", "/v1/otel/logs"] {
+        let response = client.get(format!("{address}{path}")).send().await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
     server.abort();
     Ok(())
 }

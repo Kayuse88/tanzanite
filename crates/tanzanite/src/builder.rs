@@ -409,7 +409,7 @@ impl<K> Resource<'_, K> {
         self.update(|r| r.dev_certificate = true)
     }
 
-    /// Route OTLP over HTTP to the local dashboard, including from containers.
+    /// Route OTLP over HTTP to the local Host collector, including from containers.
     pub fn otel(self) -> Self {
         self.otel_protocol(crate::OtlpProtocol::Http)
     }

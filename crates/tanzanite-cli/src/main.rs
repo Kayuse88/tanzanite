@@ -1,6 +1,7 @@
 mod bundle;
 mod dap;
 mod logs;
+mod otel;
 mod output;
 mod project;
 mod run;
@@ -141,6 +142,8 @@ enum Action {
         #[arg(long, value_enum, default_value = "stdout")]
         source: Source,
     },
+    /// Query structured logs, traces, spans and metrics collected by a Host
+    Otel(otel::Options),
     /// Start a stopped service in a running Host
     ///
     /// Containers may be recreated. Use volumes or bind mounts to keep data.
@@ -191,7 +194,7 @@ struct RunOptions {
     /// Skip opening the browser without changing dashboard availability
     #[arg(long)]
     no_open: bool,
-    /// Run without the local dashboard
+    /// Run without the local dashboard. OpenTelemetry collection stays enabled.
     #[arg(long)]
     no_dashboard: bool,
     /// Return after the Host is ready and keep it running without this CLI
@@ -226,7 +229,9 @@ async fn main() {
         error.exit()
     });
     let name = match matches.subcommand() {
-        Some(("skill", sub)) => format!("skill {}", sub.subcommand_name().unwrap_or_default()),
+        Some((command @ ("skill" | "otel"), sub)) => {
+            format!("{command} {}", sub.subcommand_name().unwrap_or_default())
+        }
         Some((command, _)) => command.to_owned(),
         None => "cli".to_owned(),
     };
@@ -256,6 +261,7 @@ async fn execute(cli: Cli) -> Result<i32> {
         )),
         Action::Dap(options) => dap::run(manifest, options).await,
         Action::Skill(options) => skill::execute(options, json),
+        Action::Otel(options) => otel::execute(manifest, options, json).await,
         Action::Sessions { all } => {
             let workspace = if all {
                 None

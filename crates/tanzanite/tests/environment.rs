@@ -86,7 +86,12 @@ async fn direct_host_supplies_process_environment() -> Result<()> {
                 .strip_prefix("http://127.0.0.1:")
                 .context("expected loopback dashboard")?;
             ensure!(port.parse::<u16>()? > 0);
-            assert_eq!(env::var("OTEL_EXPORTER_OTLP_ENDPOINT")?, url);
+            let otlp = env::var("OTEL_EXPORTER_OTLP_ENDPOINT")?;
+            assert_ne!(otlp, url);
+            let receiver = otlp
+                .strip_prefix("http://127.0.0.1:")
+                .context("expected loopback OTLP receiver")?;
+            ensure!(receiver.parse::<u16>()? > 0);
             match Runtime::from_env()?.unwrap_or_default() {
                 Runtime::Rust => ensure!(env::var_os("TANZANITE_DCP_PATH").is_none()),
                 Runtime::Microsoft => {
