@@ -47,7 +47,7 @@ jobs:
             ' || { echo "::error::The release tag must match every publishable crate version"; exit 1; }
 
       - run: python3 -m unittest discover -s scripts
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --all-features --locked
       - run: cargo publish --workspace --locked --registry crates-io --dry-run
 
   notes:
@@ -232,7 +232,7 @@ jobs:
         run: |
           export LC_ALL=C
           jq -r '.targets | keys[] | "tanzanite-\(.).tar.gz" | ., . + ".sha256"' \
-            ../crates/tanzanite-host/dcp-packages.lock.json | diff -u - <(ls -1A)
+            ../crates/tanzanite/dcp-packages.lock.json | diff -u - <(ls -1A)
           sha256sum *.tar.gz | diff -u <(cat *.tar.gz.sha256) -
           files=(*.tar.gz *.tar.gz.sha256)
           echo "files=${files[*]}" >> "$GITHUB_OUTPUT"

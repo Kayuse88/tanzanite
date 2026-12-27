@@ -72,13 +72,11 @@ edition = "2021"
 name = "tanzanite-bundle-smoke"
 path = {}
 [dependencies]
-tanzanite-host = {{path = {}}}
-tanzanite-rust = {{path = {}}}
+tanzanite = {{path = {}, features = ["rust"]}}
 tokio = {{version = "1", features = ["rt", "macros"]}}
 "#,
             support::toml_path(&fixtures.join("bundle_host.rs"))?,
-            support::toml_path(&crates.join("tanzanite-host"))?,
-            support::toml_path(&crates.join("tanzanite-rust"))?
+            support::toml_path(&crates.join("tanzanite"))?
         ),
     )?;
     fs::write(

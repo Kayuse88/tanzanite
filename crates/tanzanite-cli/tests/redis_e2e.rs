@@ -238,7 +238,7 @@ async fn broken_run(cli: &Path, engine: &Path, base: &Path, runtime: &Path) -> R
     fs::create_dir(&project)?;
     let manifest = project.join("Cargo.toml");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/redis_broken_host.rs");
-    let sdk = support::workspace_root().join("crates/tanzanite-host");
+    let sdk = support::workspace_root().join("crates/tanzanite");
     fs::write(
         &manifest,
         format!(
@@ -253,7 +253,7 @@ path = {}
 [dependencies]
 anyhow = "1"
 tokio = {{version = "1", features = ["macros", "rt-multi-thread"]}}
-tanzanite-host = {{path = {}}}
+tanzanite = {{path = {}, features = ["host"]}}
 "#,
             support::toml_path(&source)?,
             support::toml_path(&sdk)?

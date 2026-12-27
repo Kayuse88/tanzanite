@@ -16,7 +16,7 @@ use std::{ops::Deref, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Client, Response};
-pub use tanzanite_host::{Application, HealthStatus, Host, ResourceStatus, RunningApplication};
+pub use tanzanite::{Application, HealthStatus, Host, ResourceStatus, RunningApplication};
 use tokio::time::{sleep, timeout};
 
 pub struct TestApp {

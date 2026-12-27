@@ -1,5 +1,8 @@
 use anyhow::Result;
 use std::{fs, path::Path, process::Command};
+use toml_edit::{DocumentMut, Item};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn cli(dir: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tanzanite"));
@@ -7,10 +10,19 @@ fn cli(dir: &Path) -> Command {
     cmd
 }
 
+fn features(dep: &Item) -> Vec<&str> {
+    dep["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect()
+}
+
 #[test]
-fn creates_templates_and_adds_crates_on_the_same_release_line() -> Result<()> {
+fn templates_enable_features_and_keep_testing_a_dev_dependency() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    for template in ["minimal", "http", "redis"] {
+    for (template, feature) in [("minimal", "host"), ("http", "rust"), ("redis", "redis")] {
         assert!(cli(tmp.path())
             .args(["new", template, "--template", template])
             .output()?
@@ -18,14 +30,18 @@ fn creates_templates_and_adds_crates_on_the_same_release_line() -> Result<()> {
             .success());
         let path = tmp.path().join(template);
         let cargo = path.join("host/Cargo.toml");
-        let src = fs::read_to_string(&cargo)?;
-        assert!(src.contains(&format!(
-            "tanzanite-host = \"{}\"",
-            env!("CARGO_PKG_VERSION")
-        )));
+        let doc = fs::read_to_string(&cargo)?.parse::<DocumentMut>()?;
+        let dep = &doc["dependencies"]["tanzanite"];
+        assert_eq!(dep["version"].as_str(), Some(VERSION));
+        assert_eq!(features(dep), [feature]);
+        assert!(fs::read_to_string(path.join("host/src/main.rs"))?.contains("use tanzanite::Host;"));
         assert!(cli(&path).args(["add", "mysql"]).output()?.status.success());
         let modified = fs::read_to_string(&cargo)?;
-        assert!(modified.contains("tanzanite-mysql"));
+        let doc = modified.parse::<DocumentMut>()?;
+        assert_eq!(
+            features(&doc["dependencies"]["tanzanite"]),
+            [feature, "mysql"]
+        );
         assert!(cli(&path).args(["add", "mysql"]).output()?.status.success());
         assert_eq!(modified, fs::read_to_string(&cargo)?);
         assert!(!cli(&path)
@@ -38,9 +54,88 @@ fn creates_templates_and_adds_crates_on_the_same_release_line() -> Result<()> {
             .output()?
             .status
             .success());
-        assert!(fs::read_to_string(&cargo)?.contains("[dev-dependencies]"));
+        let tested = fs::read_to_string(&cargo)?.parse::<DocumentMut>()?;
+        assert_eq!(
+            tested["dependencies"].to_string(),
+            doc["dependencies"].to_string()
+        );
+        assert_eq!(
+            tested["dev-dependencies"]["tanzanite-testing"].as_str(),
+            Some(VERSION)
+        );
         assert_eq!(path.join("web/Dockerfile").exists(), template == "http");
         assert!(!cli(&path).arg("init").output()?.status.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn add_preserves_local_sdk_paths_and_features() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    assert!(cli(tmp.path())
+        .args(["new", "demo", "--sdk-path"])
+        .arg(root)
+        .status()?
+        .success());
+    let demo = tmp.path().join("demo");
+    assert!(cli(&demo).args(["add", "python"]).status()?.success());
+    assert!(cli(&demo)
+        .args(["add", "testing", "--sdk-path"])
+        .arg(root)
+        .status()?
+        .success());
+    let doc = fs::read_to_string(demo.join("host/Cargo.toml"))?.parse::<DocumentMut>()?;
+    let sdk = &doc["dependencies"]["tanzanite"];
+    assert_eq!(features(sdk), ["rust", "python"]);
+    for (dep, name) in [
+        (sdk, "tanzanite"),
+        (
+            &doc["dev-dependencies"]["tanzanite-testing"],
+            "tanzanite-testing",
+        ),
+    ] {
+        assert_eq!(
+            Path::new(dep["path"].as_str().unwrap()),
+            root.join("crates").join(name).canonicalize()?
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn add_preserves_versions_aliases_workspace_and_existing_options() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/main.rs"), "fn main() {}")?;
+    let manifest = root.join("Cargo.toml");
+    for (name, initial) in [
+        ("tanzanite", "tanzanite = '=0.5.0' # preserve"),
+        ("sdk", "[dependencies.sdk]\npackage='tanzanite'\nversion='=0.5.0'\ndefault-features=false # preserve"),
+        ("tanzanite", "tanzanite.workspace = true # preserve\n[workspace.dependencies]\ntanzanite='=0.5.0'"),
+    ] {
+        let base = "[package]\nname='app'\nversion='1.0.0'\n[workspace]\n[dependencies]\nanyhow='1'";
+        fs::write(&manifest, format!("{base}\n{initial}\n"))?;
+        assert!(cli(root).args(["add", "postgres"]).status()?.success());
+        let text = fs::read_to_string(&manifest)?;
+        assert!(text.contains("# preserve"));
+        assert!(text.contains(base));
+        let doc = text.parse::<DocumentMut>()?;
+        let dep = &doc["dependencies"][name];
+        assert_eq!(features(dep), ["postgres"]);
+        if initial.contains(".workspace") {
+            assert_eq!(dep["workspace"].as_bool(), Some(true));
+        } else {
+            assert_eq!(dep["version"].as_str(), Some("=0.5.0"));
+        }
+        if name == "sdk" {
+            assert_eq!(dep["default-features"].as_bool(), Some(false));
+            assert!(doc["dependencies"].get("tanzanite").is_none());
+        }
     }
     Ok(())
 }

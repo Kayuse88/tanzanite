@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use anyhow::{bail, ensure, Context, Result};
 
 use crate::{
-    AppModel, ContainerLifetime, ContainerMount, ContainerOptions, EndpointRef, EndpointSpec,
-    EndpointTarget, EnvValue, HealthCheck, HealthCheckContext, HealthReport, MountSource,
-    ParameterSpec, ResourceKindSpec, ResourceLifecycle, ResourceRef, ResourceSpec,
-    ServiceReference,
+    AppModel, ConnectionKind, ContainerLifetime, ContainerMount, ContainerOptions, EndpointRef,
+    EndpointSpec, EndpointTarget, EnvInput, EnvStyle, EnvValue, HealthCheck, HealthCheckContext,
+    HealthReport, MountSource, ParameterSpec, ResourceKindSpec, ResourceLifecycle, ResourceRef,
+    ResourceSpec, ServiceReference,
 };
 
 /// A deferred process build that yields its executable path.
@@ -135,6 +135,7 @@ impl ResourceBuilder {
         if let Some(prepare) = prepare {
             draft.preparations.insert(name.clone(), prepare);
         }
+        let env_style = EnvStyle::for_workload(&kind);
         draft.model.resources.push(ResourceSpec {
             name,
             kind,
@@ -154,6 +155,8 @@ impl ResourceBuilder {
             endpoints: Vec::new(),
             env: BTreeMap::new(),
             references: Vec::new(),
+            env_style,
+            connection_kind: ConnectionKind::Generic,
             connection_string: None,
             wait_for: Vec::new(),
             wait_for_ready: Vec::new(),
@@ -498,12 +501,41 @@ impl<K> Resource<'_, K> {
             .into()
     }
 
-    pub fn env(self, name: impl Into<String>, value: impl Into<EnvValue>) -> Self {
+    /// Bind a literal, symbolic expression, database or resource to an exact key.
+    /// A resource exports its connection string or preferred endpoint URL.
+    /// Explicit bindings override automatic keys regardless of declaration order.
+    pub fn env(self, name: impl Into<String>, value: impl Into<EnvInput>) -> Self {
         let name = name.into();
         let value = value.into();
         self.update(|spec| {
-            spec.env.insert(name, value);
+            let key = env_key(&name);
+            spec.references
+                .retain(|r| r.env_key.as_deref().is_none_or(|k| env_key(k) != key));
+            if cfg!(windows) {
+                spec.env.retain(|k, _| env_key(k) != key);
+            }
+            match value {
+                EnvInput::Value(value) => {
+                    spec.env.insert(name, value);
+                }
+                EnvInput::Reference(mut reference) => {
+                    spec.env.remove(&name);
+                    reference.env_key = Some(name);
+                    spec.references.push(reference);
+                }
+            }
         })
+    }
+
+    /// Choose the naming convention for all references imported by this workload.
+    /// Processes launched with `dotnet` use [`EnvStyle::DotNet`] automatically.
+    pub fn env_style(self, style: EnvStyle) -> Self {
+        self.update(|spec| spec.env_style = style)
+    }
+
+    /// Classify an exported connection string for consumers of a custom integration.
+    pub fn connection_kind(self, kind: ConnectionKind) -> Self {
+        self.update(|spec| spec.connection_kind = kind)
     }
 
     /// Import an external connection string, a service's connection string or all
@@ -520,7 +552,8 @@ impl<K> Resource<'_, K> {
     /// app.validate()?;
     /// let model = app.model();
     /// let vars = model.reference_env(&model.resources[1])?;
-    /// assert!(vars.contains_key("services__catalog-api__http__0"));
+    /// assert!(vars.contains_key("CATALOG_API_HTTP_URL"));
+    /// assert_eq!(vars["CATALOG_API_URL"], vars["CATALOG_API_HTTP_URL"]);
     /// # Ok::<(), anyhow::Error>(())
     /// ```
     pub fn reference(self, target: impl Into<ServiceReference>) -> Self {
@@ -545,7 +578,7 @@ impl<K> Resource<'_, K> {
     }
 
     /// Export a literal, a parameter, or an expression using this service's own endpoints.
-    /// Consumers referencing the whole service receive `ConnectionStrings__<name>`.
+    /// Portable consumers receive `<NAME>_URL` unless a connection kind is specified.
     ///
     /// ```
     /// use tanzanite::ResourceBuilder;
@@ -561,7 +594,7 @@ impl<K> Resource<'_, K> {
     /// app.validate()?;
     /// let model = app.model();
     /// let vars = model.reference_env(&model.resources[1])?;
-    /// assert_eq!(vars["ConnectionStrings__orders"], sql.url());
+    /// assert_eq!(vars["ORDERS_URL"], sql.url());
     /// # Ok::<(), anyhow::Error>(())
     /// ```
     pub fn connection_string(self, value: impl Into<EnvValue>) -> Self {
@@ -752,11 +785,7 @@ fn validate(model: &AppModel) -> Result<()> {
                 "empty program for '{name}'"
             ),
         }
-        let mut env_keys = resource
-            .env
-            .keys()
-            .map(|key| env_key(key))
-            .collect::<BTreeSet<_>>();
+        let mut env_keys = resource.explicit_env_keys();
         if resource.replicas > 1 {
             for reserved in ["TANZANITE_INSTANCE_NAME", "TANZANITE_REPLICA_INDEX"] {
                 ensure!(
@@ -798,7 +827,7 @@ fn validate(model: &AppModel) -> Result<()> {
                 "duplicate DCP service name '{service}'"
             );
         }
-        for key in resource.env.keys() {
+        for key in &env_keys {
             ensure!(
                 !key.is_empty() && !key.contains(['=', '\0']),
                 "invalid environment key on '{name}'"
@@ -929,7 +958,7 @@ mod tests {
             assert_eq!(worker.references, [ServiceReference::from("api")]);
             assert_eq!(worker.wait_for_ready, [ResourceRef::from("api")]);
             assert_eq!(
-                model.reference_env(worker).unwrap()["services__api__admin__0"],
+                model.reference_env(worker).unwrap()["API_ADMIN_URL"],
                 endpoint("api", "admin").url()
             );
         }
@@ -962,7 +991,7 @@ mod tests {
             [migration.resource_ref()]
         );
         assert_eq!(
-            model.reference_env(&model.resources[2]).unwrap()["services__store__sql__0"],
+            model.reference_env(&model.resources[2]).unwrap()["STORE_SQL_URL"],
             db.get_endpoint("sql").url()
         );
     }
@@ -1176,7 +1205,10 @@ mod tests {
         assert_eq!(endpoints[2].target, EndpointTarget::Fixed(9000));
         assert_eq!(
             model.reference_env(&model.resources[1]).unwrap(),
-            BTreeMap::from([("services__api__https__0".into(), secure.url())])
+            BTreeMap::from([
+                ("API_HTTPS_URL".into(), secure.url()),
+                ("API_URL".into(), secure.url())
+            ])
         );
     }
 

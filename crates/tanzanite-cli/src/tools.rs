@@ -51,7 +51,7 @@ pub async fn publish(manifest: Option<&Path>, options: PublishOptions, mode: &st
     }
     ensure!(
         marker.is_file() && output.join("compose.yaml").is_file(),
-        "the selected Host did not publish, use tanzanite-host 0.4 or newer and call run()"
+        "the selected Host did not publish, use tanzanite 0.5 or newer and call run()"
     );
     println!("{}", output.join("compose.yaml").display());
     Ok(0)

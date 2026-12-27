@@ -35,14 +35,11 @@ async fn ping(State(address): State<String>) -> (StatusCode, &'static str) {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let address = tanzanite::discovery::connection_string("cache")?;
+    let address = env::var("CACHE_URL").context("Host must set CACHE_URL")?;
     redis_ping(&address).await.context("initial Redis PING")?;
     let port: u16 = env::var("PORT").context("Host must set PORT")?.parse()?;
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
-    println!(
-        "Redis PONG via {address}; GET http://{}/ping",
-        listener.local_addr()?
-    );
+    println!("Redis PONG. GET http://{}/ping", listener.local_addr()?);
     let app = Router::new().route("/ping", get(ping)).with_state(address);
     axum::serve(listener, app).await?;
     Ok(())

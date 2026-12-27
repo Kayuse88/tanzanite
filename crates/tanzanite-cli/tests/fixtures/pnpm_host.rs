@@ -1,6 +1,4 @@
-use tanzanite_host::Host;
-use tanzanite_pnpm::{PnpmAppExt, PnpmWorkspace};
-use tanzanite_turbo::{TurboAppExt, TurboWorkspace};
+use tanzanite::{Host, PnpmWorkspace, TurboWorkspace};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

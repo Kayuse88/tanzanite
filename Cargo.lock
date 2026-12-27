@@ -650,37 +650,34 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello-http"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "tanzanite-host",
- "tanzanite-rust",
+ "tanzanite",
  "tokio",
 ]
 
 [[package]]
 name = "hello-javascript"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "tanzanite-host",
- "tanzanite-javascript",
+ "tanzanite",
  "tokio",
 ]
 
 [[package]]
 name = "hello-python"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "tanzanite-host",
- "tanzanite-python",
+ "tanzanite",
  "tokio",
 ]
 
 [[package]]
 name = "hello-web"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1051,12 +1048,10 @@ dependencies = [
 
 [[package]]
 name = "monorepo-host"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "tanzanite-host",
- "tanzanite-pnpm",
- "tanzanite-turbo",
+ "tanzanite",
  "tokio",
 ]
 
@@ -1470,21 +1465,19 @@ dependencies = [
 
 [[package]]
 name = "redis-api"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
- "tanzanite",
  "tokio",
 ]
 
 [[package]]
 name = "redis-host"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
- "tanzanite-host",
- "tanzanite-rust",
+ "tanzanite",
  "tokio",
 ]
 
@@ -1846,32 +1839,39 @@ dependencies = [
 
 [[package]]
 name = "tanzanite"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.3",
+ "libc",
+ "opentelemetry-proto",
  "percent-encoding",
+ "prost",
+ "rcgen",
  "reqwest",
  "rustix",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2",
  "tempfile",
+ "time",
  "tokio",
+ "tokio-util",
+ "tonic",
+ "tower",
  "url",
-]
-
-[[package]]
-name = "tanzanite-bun"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "tanzanite",
- "tempfile",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
 name = "tanzanite-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1890,130 +1890,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "tanzanite-host"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "flate2",
- "futures-util",
- "getrandom 0.4.3",
- "libc",
- "opentelemetry-proto",
- "prost",
- "rcgen",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "tanzanite",
- "tanzanite-mysql",
- "tanzanite-postgres",
- "tanzanite-redis",
- "tempfile",
- "time",
- "tokio",
- "tokio-util",
- "tonic",
- "tower",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "tanzanite-javascript"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "serde_json",
- "tanzanite",
- "tempfile",
-]
-
-[[package]]
-name = "tanzanite-mysql"
-version = "0.4.0"
-dependencies = [
- "tanzanite",
- "tokio",
-]
-
-[[package]]
-name = "tanzanite-pnpm"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "tanzanite",
- "tempfile",
-]
-
-[[package]]
-name = "tanzanite-postgres"
-version = "0.4.0"
-dependencies = [
- "tanzanite",
- "tokio",
-]
-
-[[package]]
-name = "tanzanite-python"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "tanzanite",
- "tempfile",
-]
-
-[[package]]
-name = "tanzanite-redis"
-version = "0.4.0"
-dependencies = [
- "tanzanite",
- "tokio",
-]
-
-[[package]]
-name = "tanzanite-rust"
-version = "0.4.0"
-dependencies = [
- "tanzanite",
-]
-
-[[package]]
 name = "tanzanite-testing"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
  "reqwest",
  "tanzanite",
- "tanzanite-host",
- "tanzanite-mysql",
- "tanzanite-postgres",
- "tanzanite-redis",
  "tempfile",
  "tokio",
  "tokio-rustls",
-]
-
-[[package]]
-name = "tanzanite-turbo"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "tanzanite",
- "tempfile",
-]
-
-[[package]]
-name = "tanzanite-yarn"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "tanzanite",
- "tempfile",
 ]
 
 [[package]]

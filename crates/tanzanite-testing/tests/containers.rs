@@ -1,8 +1,5 @@
 use anyhow::{ensure, Result};
 use std::time::Duration;
-use tanzanite_mysql::MySqlExt;
-use tanzanite_postgres::PostgresExt;
-use tanzanite_redis::RedisExt;
 use tanzanite_testing::{Host, TestApp};
 
 #[tokio::test]
@@ -37,17 +34,17 @@ async fn databases_and_dockerfile() -> Result<()> {
         (
             "redis-client",
             "redis:7",
-            r#"test "$(redis-cli -u "$ConnectionStrings__cache" ping)" = PONG"#,
+            r#"test "$(redis-cli -u "$REDIS_URL" ping)" = PONG"#,
         ),
         (
             "postgres-client",
             "postgres:17",
-            r#"psql "$ConnectionStrings__orders" -c 'SELECT 1' && psql "$ConnectionStrings__orders_archive" -c 'SELECT 1'"#,
+            r#"psql "$ORDERS_DATABASE_URL" -c 'SELECT 1' && psql "$ORDERS_ARCHIVE_DATABASE_URL" -c 'SELECT 1'"#,
         ),
         (
             "mysql-client",
             "mysql:8.4",
-            r#"case "$ConnectionStrings__inventory" in mysql://root:*@sql.dev.internal:3306/inventory) ;; *) exit 1 ;; esac
+            r#"case "$INVENTORY_DATABASE_URL" in mysql://root:*@sql.dev.internal:3306/inventory) ;; *) exit 1 ;; esac
 mysql -u root -h sql.dev.internal inventory -e 'SELECT 1' && mysql -u root -h sql.dev.internal inventory_archive -e 'SELECT 1'"#,
         ),
     ];

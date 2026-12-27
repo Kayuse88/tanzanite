@@ -52,7 +52,9 @@ class PendingCratesTests(unittest.TestCase):
     def test_only_registered_names_go_to_trusted_publishing(self, fetch):
         fetch.side_effect = [self.index("0.2.0"), self.http_error(404)]
         output = self.directory / "output"
-        pending_crates.prepare_outputs(self.packages, self.directory, output)
+        with patch("sys.stdout", new_callable=io.StringIO) as notices:
+            pending_crates.prepare_outputs(self.packages, self.directory, output)
+        self.assertEqual(notices.getvalue(), "::notice::First publication required for tanzanite-cli\n")
         self.assertEqual(output.read_text(), "packages=tanzanite\ninitial=tanzanite-cli\n")
 
     @patch("urllib.request.urlopen")

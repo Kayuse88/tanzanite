@@ -31,6 +31,10 @@ pub struct Package {
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
+    kind: Option<String>,
+    uses_default_features: Option<bool>,
+    #[serde(default)]
+    features: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,8 +103,16 @@ impl Package {
         self.bins().next().is_some()
     }
 
-    pub fn depends_on(&self, name: &str) -> bool {
-        self.dependencies.iter().any(|d| d.name == name)
+    /// Distinguish an application Host from CLI tools and optional discovery clients.
+    pub fn uses_host(&self) -> bool {
+        self.dependencies.iter().any(|d| {
+            d.name == "tanzanite"
+                && d.kind.is_none()
+                && (d.uses_default_features.unwrap_or(true)
+                    || d.features
+                        .iter()
+                        .any(|f| !matches!(f.as_str(), "cargo" | "http")))
+        })
     }
 
     fn binary(&self, requested: Option<&str>, host: bool) -> Result<&str> {

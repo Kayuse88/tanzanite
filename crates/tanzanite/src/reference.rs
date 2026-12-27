@@ -4,14 +4,96 @@ use anyhow::{ensure, Context, Result};
 
 use crate::{
     builder::env_key,
-    discovery::{connection_key, service_key},
+    discovery::{connection_key, portable_connection_key, portable_service_key, service_key},
     parameter::valid_segment,
-    AppModel, EndpointRef, EndpointTarget, EnvValue, ParameterKind, ResourceLifecycle, ResourceRef,
-    ResourceSpec,
+    AppModel, Database, EndpointRef, EndpointTarget, EnvValue, ParameterKind, Resource,
+    ResourceLifecycle, ResourceRef, ResourceSpec,
 };
 
 #[cfg(test)]
 mod tests;
+
+/// The consumer's convention for environment variables created by `reference()`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum EnvStyle {
+    /// Uppercase names such as `API_URL`, `DATABASE_URL` and `CACHE_REDIS_URL`.
+    /// Used by Rust, JavaScript, Python, containers and other executables.
+    #[default]
+    Portable,
+    /// .NET configuration keys such as `services__api__http__0` and `ConnectionStrings__db`.
+    DotNet,
+}
+
+impl EnvStyle {
+    pub(super) fn for_workload(kind: &crate::ResourceKindSpec) -> Self {
+        let crate::ResourceKindSpec::Process { program, .. } = kind else {
+            return Self::Portable;
+        };
+        let exe = program
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if exe.eq_ignore_ascii_case("dotnet") || exe.eq_ignore_ascii_case("dotnet.exe") {
+            Self::DotNet
+        } else {
+            Self::Portable
+        }
+    }
+}
+
+/// How to name a provider's connection string in a portable environment.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
+pub enum ConnectionKind {
+    #[default]
+    Generic,
+    Database,
+    Redis,
+}
+
+pub(crate) fn env_segment(name: &str) -> String {
+    let mut segment = name.replace('-', "_").to_ascii_uppercase();
+    if segment.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        segment.insert(0, '_');
+    }
+    segment
+}
+
+/// An explicit environment binding. Resource handles are resolved at build time,
+/// so the provider may finish declaring its endpoints after the consumer.
+pub enum EnvInput {
+    Value(EnvValue),
+    Reference(ServiceReference),
+}
+
+impl<V: Into<EnvValue>> From<V> for EnvInput {
+    fn from(value: V) -> Self {
+        Self::Value(value.into())
+    }
+}
+
+impl<K> From<Resource<'_, K>> for EnvInput {
+    fn from(value: Resource<'_, K>) -> Self {
+        Self::Reference(value.into())
+    }
+}
+
+impl<K> From<&Resource<'_, K>> for EnvInput {
+    fn from(value: &Resource<'_, K>) -> Self {
+        (*value).into()
+    }
+}
+
+impl<T> From<Database<'_, T>> for EnvInput {
+    fn from(value: Database<'_, T>) -> Self {
+        Self::Reference(value.into())
+    }
+}
+
+impl<T> From<&Database<'_, T>> for EnvInput {
+    fn from(value: &Database<'_, T>) -> Self {
+        (*value).into()
+    }
+}
 
 /// A consumer's request for a service, a named endpoint or an external connection string.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -21,6 +103,8 @@ pub struct ServiceReference {
     pub alias: Option<String>,
     /// A named logical database on the provider.
     pub database: Option<String>,
+    /// An exact key requested by `env(key, handle)`, bypassing automatic naming.
+    pub env_key: Option<String>,
 }
 
 impl From<String> for ServiceReference {
@@ -30,6 +114,7 @@ impl From<String> for ServiceReference {
             endpoint: None,
             alias: None,
             database: None,
+            env_key: None,
         }
     }
 }
@@ -59,6 +144,7 @@ impl From<EndpointRef> for ServiceReference {
             endpoint: Some(endpoint.endpoint),
             alias: None,
             database: None,
+            env_key: None,
         }
     }
 }
@@ -70,6 +156,15 @@ impl From<&EndpointRef> for ServiceReference {
 }
 
 impl ResourceSpec {
+    pub(super) fn explicit_env_keys(&self) -> BTreeSet<String> {
+        self.env
+            .keys()
+            .map(String::as_str)
+            .chain(self.references.iter().filter_map(|r| r.env_key.as_deref()))
+            .map(env_key)
+            .collect()
+    }
+
     /// The symbolic connection string for a logical database on this server.
     pub fn database_connection(&self, name: &str) -> Option<EnvValue> {
         let crate::ResourceKindSpec::Container { options, .. } = &self.kind else {
@@ -102,19 +197,132 @@ impl ResourceSpec {
     }
 }
 
+enum Export<'a> {
+    Connection(ConnectionKind, EnvValue),
+    Endpoints(&'a [crate::EndpointSpec]),
+}
+
+impl Export<'_> {
+    fn exact_value(self, provider: &str, key: &str, consumer: &str) -> Result<EnvValue> {
+        match self {
+            Self::Connection(_, value) => Ok(value),
+            Self::Endpoints(eps) => {
+                let ep = preferred(eps.iter().map(|ep| ep.name.as_str())).with_context(|| {
+                    format!("ambiguous endpoint for '{provider}' in env('{key}') on '{consumer}', use get_endpoint()")
+                })?;
+                Ok(endpoint_url(provider, ep))
+            }
+        }
+    }
+}
+
+fn preferred<'a>(endpoints: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
+    let mut names = endpoints.clone();
+    let first = names.next()?;
+    if names.next().is_none() {
+        return Some(first);
+    }
+    ["https", "http"]
+        .into_iter()
+        .find(|name| endpoints.clone().any(|ep| ep == *name))
+}
+
+fn endpoint_url(provider: &str, endpoint: &str) -> EnvValue {
+    EnvValue::Url(EndpointRef {
+        resource: provider.to_owned(),
+        endpoint: endpoint.to_owned(),
+    })
+}
+
 impl AppModel {
+    fn export<'a>(&'a self, name: &str, reference: &ServiceReference) -> Result<Export<'a>> {
+        let provider = reference.resource.as_str();
+        if let Some(parameter) = self.parameters.iter().find(|p| p.name == provider) {
+            ensure!(
+                parameter.kind == ParameterKind::ConnectionString && reference.database.is_none(),
+                "reference on '{name}' requires a service or external connection string, use env() for parameter '{provider}'"
+            );
+            ensure!(
+                reference.endpoint.is_none(),
+                "external connection string '{provider}' has no endpoints"
+            );
+            return Ok(Export::Connection(
+                ConnectionKind::Generic,
+                EnvValue::Parameter(provider.to_owned()),
+            ));
+        }
+        let target = self
+            .resources
+            .iter()
+            .find(|r| r.name == provider)
+            .with_context(|| format!("'{name}' references unknown resource '{provider}'"))?;
+        ensure!(
+            target.lifecycle == ResourceLifecycle::Service,
+            "reference on '{name}' requires a service, got startup task '{provider}'"
+        );
+        if let Some(db) = &reference.database {
+            ensure!(
+                reference.endpoint.is_none(),
+                "a database cannot also select an endpoint"
+            );
+            let value = target
+                .database_connection(db)
+                .with_context(|| format!("unknown database '{db}' on '{provider}'"))?;
+            return Ok(Export::Connection(ConnectionKind::Database, value));
+        }
+        if let Some(endpoint) = &reference.endpoint {
+            let selected = target
+                .endpoints
+                .iter()
+                .find(|e| &e.name == endpoint)
+                .with_context(|| {
+                    format!("'{name}' references unknown endpoint '{provider}.{endpoint}'")
+                })?;
+            return Ok(Export::Endpoints(std::slice::from_ref(selected)));
+        }
+        if let Some(value) = &target.connection_string {
+            return Ok(Export::Connection(target.connection_kind, value.clone()));
+        }
+        ensure!(
+            !target.endpoints.is_empty(),
+            "'{name}' references service '{provider}' with no endpoints or connection string"
+        );
+        Ok(Export::Endpoints(&target.endpoints))
+    }
+
     /// Expand the consumer's service references into environment variables.
     /// Endpoint values remain symbolic until the Host knows the consumer's network.
-    /// Keys already supplied through [`Resource::env`](crate::Resource::env) are omitted.
+    /// Literal and expression bindings already in `consumer.env` take precedence.
     pub fn reference_env(&self, consumer: &ResourceSpec) -> Result<BTreeMap<String, EnvValue>> {
-        let mut generated = BTreeMap::new();
         if consumer.references.is_empty() {
-            return Ok(generated);
+            return Ok(BTreeMap::new());
         }
         let name = &consumer.name;
+        let style = consumer.env_style;
+        let mut generated = BTreeMap::new();
+        let mut bindings = BTreeMap::new();
+        let explicit = consumer.explicit_env_keys();
+        let mut insert = |key: String, value: EnvValue| -> Result<()> {
+            if !explicit.contains(&env_key(&key)) {
+                ensure!(
+                    generated.get(&key).is_none_or(|old| old == &value),
+                    "conflicting references for environment variable '{key}' on '{name}', use reference_as() or env()"
+                );
+                generated.insert(key, value);
+            }
+            Ok(())
+        };
         let mut aliases = BTreeMap::new();
+        let mut endpoints = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut connection_aliases = BTreeSet::new();
+        let mut connections = BTreeMap::<_, BTreeMap<_, _>>::new();
         for reference in &consumer.references {
             let provider = reference.resource.as_str();
+            let export = self.export(name, reference)?;
+            if let Some(key) = &reference.env_key {
+                bindings.insert(key.clone(), export.exact_value(provider, key, name)?);
+                continue;
+            }
             let alias = reference
                 .alias
                 .as_deref()
@@ -126,87 +334,77 @@ impl AppModel {
                     "invalid reference alias on '{name}' for '{provider}'"
                 );
             }
-            // A single alias can select several endpoints of the same service.
-            // Keep the first spelling for case-insensitive environment keys.
-            let (source, alias) = *aliases
-                .entry(env_key(alias))
-                .or_insert(((provider, reference.database.as_deref()), alias));
+            let identity = (provider, reference.database.as_deref());
+            let normalized = match style {
+                EnvStyle::Portable => env_segment(alias),
+                EnvStyle::DotNet => env_key(alias),
+            };
+            // One alias may select multiple endpoints of the same service.
+            let (source, alias) = *aliases.entry(normalized).or_insert((identity, alias));
             ensure!(
-                source == (provider, reference.database.as_deref()),
+                source == identity,
                 "reference alias '{alias}' on '{name}' conflicts between '{}' and '{provider}'",
                 source.0
             );
-            if let Some(parameter) = self.parameters.iter().find(|p| p.name == provider) {
-                ensure!(
-                    parameter.kind == ParameterKind::ConnectionString && reference.database.is_none(),
-                    "reference on '{name}' requires a service or external connection string, use env() for parameter '{provider}'"
-                );
-                ensure!(
-                    reference.endpoint.is_none(),
-                    "external connection string '{provider}' has no endpoints"
-                );
-                generated.insert(
-                    connection_key(alias),
-                    EnvValue::Parameter(provider.to_owned()),
-                );
-                continue;
-            }
-            let target = self
-                .resources
-                .iter()
-                .find(|r| r.name == provider)
-                .with_context(|| format!("'{name}' references unknown resource '{provider}'"))?;
-            ensure!(
-                target.lifecycle == ResourceLifecycle::Service,
-                "reference on '{name}' requires a service, got startup task '{provider}'"
-            );
-            if let Some(db) = &reference.database {
-                ensure!(
-                    reference.endpoint.is_none(),
-                    "a database cannot also select an endpoint"
-                );
-                let value = target
-                    .database_connection(db)
-                    .with_context(|| format!("unknown database '{db}' on '{provider}'"))?;
-                generated.insert(connection_key(alias), value);
-                continue;
-            }
-            if let (None, Some(value)) = (&reference.endpoint, &target.connection_string) {
-                generated.insert(connection_key(alias), value.clone());
-                continue;
-            }
-            let endpoints = match &reference.endpoint {
-                Some(endpoint) => {
-                    let selected = target
-                        .endpoints
-                        .iter()
-                        .find(|e| &e.name == endpoint)
-                        .with_context(|| {
-                            format!("'{name}' references unknown endpoint '{provider}.{endpoint}'")
-                        })?;
-                    std::slice::from_ref(selected)
+            match (style, export) {
+                (EnvStyle::DotNet, Export::Connection(_, value)) => {
+                    insert(connection_key(alias), value)?
                 }
-                None => {
-                    ensure!(
-                        !target.endpoints.is_empty(),
-                        "'{name}' references service '{provider}' with no endpoints or connection string"
-                    );
-                    target.endpoints.as_slice()
+                (EnvStyle::DotNet, Export::Endpoints(eps)) => {
+                    for ep in eps {
+                        insert(
+                            service_key(alias, &ep.name),
+                            endpoint_url(provider, &ep.name),
+                        )?;
+                    }
                 }
-            };
-            for endpoint in endpoints {
-                let key = service_key(alias, &endpoint.name);
-                generated.insert(
-                    key,
-                    EnvValue::Url(EndpointRef {
-                        resource: target.name.clone(),
-                        endpoint: endpoint.name.clone(),
-                    }),
-                );
+                (EnvStyle::Portable, Export::Connection(kind, value)) => {
+                    connection_aliases.insert(alias);
+                    insert(portable_connection_key(alias, kind), value.clone())?;
+                    if kind != ConnectionKind::Generic {
+                        connections.entry(kind).or_default().insert(identity, value);
+                    }
+                }
+                (EnvStyle::Portable, Export::Endpoints(eps)) => {
+                    for ep in eps {
+                        insert(
+                            portable_service_key(alias, &ep.name),
+                            endpoint_url(provider, &ep.name),
+                        )?;
+                        endpoints
+                            .entry((alias, provider))
+                            .or_default()
+                            .insert(ep.name.as_str());
+                    }
+                }
             }
         }
-        let explicit: BTreeSet<_> = consumer.env.keys().map(|k| env_key(k)).collect();
-        generated.retain(|key, _| !explicit.contains(&env_key(key)));
+        // Aggregate before assigning short keys. Declaration order and multiple
+        // aliases of the same database must not affect the default connection.
+        for ((alias, provider), names) in endpoints {
+            // A named endpoint may be selected alongside a connection string.
+            // In that case the connection owns the service-level key.
+            if connection_aliases.contains(alias) {
+                continue;
+            }
+            if let Some(ep) = preferred(names.iter().copied()) {
+                insert(
+                    portable_connection_key(alias, ConnectionKind::Generic),
+                    endpoint_url(provider, ep),
+                )?;
+            }
+        }
+        for (kind, mut sources) in connections {
+            if sources.len() == 1 {
+                let key = match kind {
+                    ConnectionKind::Database => "DATABASE_URL",
+                    ConnectionKind::Redis => "REDIS_URL",
+                    ConnectionKind::Generic => continue,
+                };
+                insert(key.to_owned(), sources.pop_first().unwrap().1)?;
+            }
+        }
+        generated.extend(bindings);
         for endpoint in &consumer.endpoints {
             if let EndpointTarget::Dynamic { port_env } = &endpoint.target {
                 let port_key = env_key(port_env);

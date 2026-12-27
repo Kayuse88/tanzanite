@@ -1,6 +1,5 @@
 use anyhow::Result;
-use tanzanite_host::Host;
-use tanzanite_python::PythonAppExt;
+use tanzanite::Host;
 
 #[tokio::main]
 async fn main() -> Result<()> {

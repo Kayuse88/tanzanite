@@ -4,7 +4,10 @@ use crate::ResourceBuilder;
 #[test]
 fn whole_service_imports_preserve_names_and_allow_reciprocal_references() {
     let app = ResourceBuilder::new();
-    let web = app.add_container("web", "web").endpoint("http", 80);
+    let web = app
+        .add_container("web", "web")
+        .env_style(EnvStyle::DotNet)
+        .endpoint("http", 80);
     let api = app.add_process("catalog-api", "server");
     web.reference(api).reference("catalog-api".to_string());
     api.http_endpoint("PORT")
@@ -35,6 +38,7 @@ fn named_endpoints_and_connection_strings_are_independent() {
     let metrics = db.endpoint("metrics", 8000).get_endpoint("metrics");
     db.connection_string(sql.address());
     app.add_process("migrate", "migrate")
+        .env_style(EnvStyle::DotNet)
         .run_to_completion()
         .reference("db")
         .reference_as("db", "Orders_DB")
@@ -65,11 +69,13 @@ fn explicit_values_override_generated_variables_in_either_order() {
     app.add_process("db", "run").connection_string("external");
     app.add_process("api", "run").endpoint("http", 5000);
     app.add_container("client", "client")
+        .env_style(EnvStyle::DotNet)
         .env("ConnectionStrings__db", "local")
         .reference("db")
         .reference("api")
         .env("services__api__http__0", "override");
     app.add_process("task", "task")
+        .env_style(EnvStyle::DotNet)
         .reference("db")
         .run_to_completion();
     app.validate().unwrap();
@@ -88,6 +94,7 @@ fn generated_variables_respect_platform_case_rules_and_port_reservations() {
     let app = ResourceBuilder::new();
     app.add_process("api", "run").endpoint("http", 5000);
     app.add_process("client", "client")
+        .env_style(EnvStyle::DotNet)
         .reference("api")
         .env("SERVICES__API__HTTP__0", "manual");
     app.validate().unwrap();
@@ -98,6 +105,7 @@ fn generated_variables_respect_platform_case_rules_and_port_reservations() {
     );
 
     app.add_process("other", "other")
+        .env_style(EnvStyle::DotNet)
         .reference("api")
         .http_endpoint("services__api__http__0");
     let error = app.validate().unwrap_err().to_string();
@@ -120,6 +128,7 @@ fn validates_aliases_and_rejects_distinct_providers_under_one_alias() {
     app.add_process("one", "one").connection_string("secret");
     app.add_process("two", "two").connection_string("secret");
     app.add_process("client", "client")
+        .env_style(EnvStyle::DotNet)
         .reference("one")
         .reference_as("two", "one");
     let error = app.validate().unwrap_err().to_string();
@@ -197,7 +206,9 @@ fn every_endpoint_projection_validates_the_target() {
         assert_eq!(value.endpoint(), Some(&endpoint));
         let app = ResourceBuilder::new();
         app.add_process("cache", "run").endpoint("redis", 6379);
-        app.add_container("client", "client").env("VALUE", value);
+        app.add_container("client", "client")
+            .env_style(EnvStyle::DotNet)
+            .env("VALUE", value);
         assert!(app
             .validate()
             .unwrap_err()
@@ -239,4 +250,196 @@ fn schemes_infer_protocols_and_support_overrides_before_or_after_declaration() {
             .endpoint("sql", 5432);
         assert!(app.validate().unwrap_err().to_string().contains("scheme"));
     }
+}
+
+#[test]
+fn portable_endpoints_are_grouped_per_alias_and_prefer_https() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let api = host.add_process("catalog-api", "server");
+    host.add_process("worker", "python3")
+        .reference(api.get_endpoint("https"))
+        .reference(api.get_endpoint("http"))
+        .reference_as(api.get_endpoint("admin"), "2nd-app")
+        .env("PRIMARY", api);
+    api.http_endpoint("PORT")
+        .endpoint("admin", 4000)
+        .https_endpoint("SECURE_PORT");
+    host.validate()?;
+    let model = host.model();
+    let values = model.reference_env(&model.resources[1])?;
+    let secure = api.get_endpoint("https").url();
+    assert_eq!(
+        values,
+        BTreeMap::from([
+            ("CATALOG_API_URL".into(), secure.clone()),
+            ("CATALOG_API_HTTPS_URL".into(), secure.clone()),
+            (
+                "CATALOG_API_HTTP_URL".into(),
+                api.get_endpoint("http").url()
+            ),
+            ("_2ND_APP_URL".into(), api.get_endpoint("admin").url()),
+            ("_2ND_APP_ADMIN_URL".into(), api.get_endpoint("admin").url()),
+            ("PRIMARY".into(), secure),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn ambiguous_endpoint_requires_explicit_selection_only_for_an_exact_key() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let server = host
+        .add_container("db", "db")
+        .endpoint("sql", 5432)
+        .endpoint("monitor", 5050);
+    let client = host.add_process("client", "worker").reference(server);
+    host.validate()?;
+    let model = host.model();
+    let vars = model.reference_env(&model.resources[1])?;
+    assert_eq!(vars.len(), 2);
+    assert!(!vars.contains_key("DB_URL"));
+    client.env("CONNECTION", server);
+    assert!(host
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("get_endpoint"));
+    client.env("CONNECTION", server.get_endpoint("sql").url());
+    host.validate()?;
+    Ok(())
+}
+
+#[test]
+fn multiple_databases_and_redis_aliases_use_unique_providers_for_short_keys() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let store = |name: &str, kind| {
+        host.add_container(name, "store")
+            .connection_kind(kind)
+            .connection_string(name.to_owned())
+    };
+    let orders = store("orders", ConnectionKind::Database);
+    let other = store("inventory", ConnectionKind::Database);
+    let cache = store("cache", ConnectionKind::Redis);
+    let second = store("sessions", ConnectionKind::Redis);
+    let worker = host
+        .add_process("worker", "worker")
+        .reference(orders)
+        .reference_as(orders, "archive")
+        .reference(cache)
+        .reference_as(cache, "temp");
+    let vars = || {
+        let model = host.model();
+        model.reference_env(&model.resources[4]).unwrap()
+    };
+    assert_eq!(vars()["DATABASE_URL"], "orders".into());
+    assert_eq!(vars()["REDIS_URL"], "cache".into());
+    worker.reference(other).reference(second);
+    assert!(!vars().contains_key("DATABASE_URL"));
+    assert!(!vars().contains_key("REDIS_URL"));
+    worker.env("DATABASE_URL", orders).env("REDIS_URL", second);
+    assert_eq!(vars()["DATABASE_URL"], vars()["ARCHIVE_DATABASE_URL"]);
+    assert_eq!(vars()["REDIS_URL"], vars()["SESSIONS_REDIS_URL"]);
+    assert_eq!(vars()["TEMP_REDIS_URL"], vars()["CACHE_REDIS_URL"]);
+    worker
+        .env("REDIS_URL", "manual")
+        .env("TEMP_REDIS_URL", orders);
+    assert!(!vars().contains_key("REDIS_URL"));
+    assert_eq!(vars()["TEMP_REDIS_URL"], "orders".into());
+    host.validate()?;
+    Ok(())
+}
+
+#[test]
+fn dotnet_is_detected_by_executable_and_can_be_overridden_per_consumer() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let api = host.add_process("api", "api").http_endpoint(80);
+    let store = host.add_connection_string("app-db");
+    for (name, program) in [
+        ("one", "dotnet"),
+        ("two", "/usr/local/bin/dotnet"),
+        ("three", "dotnet.EXE"),
+    ] {
+        host.add_process(name, program)
+            .reference(api)
+            .reference(store);
+    }
+    host.add_container("four", "backend")
+        .reference(api)
+        .env_style(EnvStyle::DotNet)
+        .reference(store);
+    host.add_process("five", "dotnet")
+        .env_style(EnvStyle::Portable)
+        .reference(api)
+        .reference(store);
+    host.validate()?;
+    let model = host.model();
+    for consumer in &model.resources[1..5] {
+        assert_eq!(
+            model.reference_env(consumer)?,
+            BTreeMap::from([
+                (
+                    "services__api__http__0".into(),
+                    api.get_endpoint("http").url()
+                ),
+                (
+                    "ConnectionStrings__app-db".into(),
+                    EnvValue::Parameter("app-db".into())
+                ),
+            ])
+        );
+    }
+    let vars = model.reference_env(&model.resources[5])?;
+    assert_eq!(vars["APP_DB_URL"], EnvValue::Parameter("app-db".into()));
+    assert_eq!(vars["API_URL"], vars["API_HTTP_URL"]);
+    assert_eq!(vars.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn portable_key_collisions_and_invalid_exact_bindings_fail_at_validation() {
+    for (key, expected) in [
+        ("duplicate", "conflict"),
+        ("prefix", "conflict"),
+        ("port", "already assigned"),
+        ("invalid", "invalid environment"),
+        ("reserved", "reserved"),
+    ] {
+        let host = ResourceBuilder::new();
+        let api = host.add_process("api", "api").http_endpoint(3000);
+        let other = host
+            .add_container("db", "database")
+            .connection_string("private");
+        let client = host
+            .add_process("worker", "node")
+            .reference_as(api, "my-api");
+        match key {
+            "duplicate" => client.reference_as(other, "MY_API"),
+            "prefix" => client.reference_as(other, "my-api-http"),
+            "port" => client.http_endpoint("MY_API_URL"),
+            "invalid" => client.env("bad=key", other),
+            _ => client.replicas(2).env("TANZANITE_INSTANCE_NAME", other),
+        };
+        let error = host.validate().unwrap_err().to_string();
+        assert!(
+            error.contains(expected) && !error.contains("private"),
+            "{key}: {error}"
+        );
+    }
+}
+
+#[test]
+fn named_endpoint_does_not_replace_a_portable_connection_string() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let db = host.add_container("store", "db").endpoint("sql", 5432);
+    let sql = db.get_endpoint("sql");
+    db.connection_string(sql.address());
+    host.add_process("client", "node")
+        .reference(&sql)
+        .reference(db);
+    host.validate()?;
+    let model = host.model();
+    let vars = model.reference_env(&model.resources[1])?;
+    assert_eq!(vars["STORE_URL"], sql.address());
+    assert_eq!(vars["STORE_SQL_URL"], sql.url());
+    Ok(())
 }

@@ -1,7 +1,7 @@
 //! Model processes, containers, and endpoints for a Tanzanite Host.
 //!
-//! Integrations implement extension traits on [`ResourceBuilder`]. This keeps
-//! resource declarations independent of the Host runtime and DCP.
+//! The default `host` feature includes the runtime and dashboard. Enable features
+//! such as `rust`, `python`, `javascript` or `redis` to add methods to [`ResourceBuilder`].
 //!
 //! ```
 //! use tanzanite::ResourceBuilder;
@@ -32,6 +32,13 @@ mod datastore;
 pub mod discovery;
 mod expression;
 mod health;
+#[cfg(feature = "host")]
+mod host;
+#[cfg(feature = "host")]
+pub use host::{Application, Host, RunningApplication};
+mod integrations;
+#[allow(unused_imports)]
+pub use integrations::*;
 mod lifecycle;
 mod parameter;
 mod reference;
@@ -47,7 +54,7 @@ pub use expression::ReferenceExpression;
 pub use health::{HealthCheck, HealthCheckContext, HealthReport, HealthStatus};
 pub use lifecycle::{HealthPolicy, ResourceCommand, ResourceContext, ResourceEvent};
 pub use parameter::{Parameter, ParameterKind, ParameterSpec};
-pub use reference::ServiceReference;
+pub use reference::{ConnectionKind, EnvInput, EnvStyle, ServiceReference};
 pub use session::{host_path, runtime_dir, sessions_dir};
 
 #[derive(Clone, Debug, Default)]
@@ -130,6 +137,10 @@ pub struct ResourceSpec {
     pub env: BTreeMap<String, EnvValue>,
     /// Configuration imported from other services, independent of readiness waits.
     pub references: Vec<ServiceReference>,
+    /// Naming convention for variables imported by this consumer.
+    pub env_style: EnvStyle,
+    /// Category of this provider's exported connection string.
+    pub connection_kind: ConnectionKind,
     /// Value exported to consumers of this service in place of its endpoint URLs.
     pub connection_string: Option<EnvValue>,
     /// Endpoints that must accept TCP connections, set by [`Resource::wait_tcp`].

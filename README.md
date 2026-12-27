@@ -21,7 +21,7 @@ With the CLI installed, you can also use `tanzanite run --manifest-path examples
 
 Each Host uses Microsoft Developer Control Plane (DCP) **0.27.3**. An explicit `TANZANITE_DCP_PATH` takes priority, followed by the copy in a [packaged CLI](#run-a-packaged-release), then `dcp` on `PATH`. If none is available, the Host downloads the official package from NuGet on the first run for a [supported platform](#build-a-release-package). It verifies the pinned SHA-256, version and commit before use and reuses the verified package offline. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. A configured or installed DCP with the wrong version produces an error.
 
-For existing projects, see the migration steps for [0.3](crates/README.md#upgrade-from-03), [0.2](crates/README.md#upgrade-from-02) or [0.1](crates/README.md#upgrade-from-01). The CLI recognizes both `host/Cargo.toml` and `apphost/Cargo.toml`. Use `--manifest-path` to select a specific Host in a workspace with multiple candidates.
+For existing projects, see [Upgrade from 0.4](crates/README.md#upgrade-from-04). The CLI recognizes both `host/Cargo.toml` and `apphost/Cargo.toml`. Use `--manifest-path` to select a specific Host in a workspace with multiple candidates.
 
 ## Create a project
 
@@ -32,7 +32,7 @@ cd storefront
 tanzanite run
 ```
 
-Run `tanzanite init` inside an existing Cargo binary package to add a Host. `tanzanite add postgres` adds a dependency to the Host manifest. See the [service integration guide](docs/services.md) for the HTTP, Redis and minimal templates, local SDK paths and test fixtures.
+Run `tanzanite init` inside an existing Cargo binary package to add a Host. `tanzanite add postgres` enables the `postgres` feature on the Host’s `tanzanite` dependency. See the [service integration guide](docs/services.md) for the HTTP, Redis and minimal templates, local SDK paths and test fixtures.
 
 ## Run a packaged release
 
@@ -90,7 +90,7 @@ The Host serves a [local dashboard](dashboard/README.md) on a dynamically assign
 | `tanzanite run --open` | Enable the dashboard and force the browser to open |
 | `tanzanite run --no-dashboard` | Disable the dashboard and its OTLP receiver |
 
-The Rust `tanzanite-host` package includes the compiled SvelteKit UI and the HTTP server. Running them requires no Node.js installation or separate dashboard package. Update the Host dependency in existing projects to get the automatic startup behavior.
+The default `host` feature of `tanzanite` includes the compiled SvelteKit UI and the HTTP server. No Node.js installation is required to run them.
 
 ### Direct launches and process environment
 
@@ -102,12 +102,20 @@ To see structured logs, distributed traces and metrics, enable instrumentation a
 
 ## Define a Host
 
-A Host is a Rust binary that depends on `tanzanite-host`. Use `add_process()` to register an executable and `add_container()` to register a container image. To register a Cargo project, add the `tanzanite-rust` dependency and import `RustAppExt`. This Host starts Redis and waits for it to accept connections before launching the API.
+A Host is a Rust binary that depends on `tanzanite`. The default `host` feature includes `add_process()` for executables and `add_container()` for container images. Enable the `rust` feature to register Cargo projects.
+
+```toml
+[dependencies]
+anyhow = "1"
+tanzanite = { version = "0.5", features = ["rust"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+This Host starts Redis and waits for it to accept connections before launching the API. The API reads the Redis address from `CACHE_URL` using `std::env::var("CACHE_URL")?`.
 
 ```rust
 use anyhow::Result;
-use tanzanite_host::Host;
-use tanzanite_rust::RustAppExt;
+use tanzanite::Host;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -144,15 +152,14 @@ app.run().await
 
 `build()` consumes the Host, validates the declarations and returns an `Application`. Its `model()` method borrows the finalized declarations. During configuration, `host.model()` returns an owned snapshot that stays unchanged as you add resources. Compiling registered Cargo projects, opening the dashboard and starting DCP all wait until `run()`.
 
-`tanzanite run` builds and launches the Host. Before starting DCP, the Host builds the projects registered with `add_rust_app()`. DCP launches the executable reported by Cargo directly, so `tanzanite ps` shows the service process PID. The Host resolves manifest paths relative to its working directory. By default, each service runs in the directory containing its manifest. To select a workspace member or binary, use an expression such as `host.add_rust_app("jobs", tanzanite_rust::RustApp::new("../Cargo.toml").package("backend").bin("worker"))`.
+`tanzanite run` builds and launches the Host. Before starting DCP, the Host builds the projects registered with `add_rust_app()`. DCP launches the executable reported by Cargo directly, so `tanzanite ps` shows the service process PID. The Host resolves manifest paths relative to its working directory. By default, each service runs in the directory containing its manifest. To select a workspace member or binary, use an expression such as `host.add_rust_app("jobs", tanzanite::RustApp::new("../Cargo.toml").package("backend").bin("worker"))`.
 
 ### Built-in data services
 
+Enable `rust`, `redis` and `postgres` on the Host’s `tanzanite` dependency for this example. See the [feature list](crates/README.md#choose-an-integration) for all integrations.
+
 ```rust
-use tanzanite_host::Host;
-use tanzanite_postgres::PostgresExt;
-use tanzanite_redis::RedisExt;
-use tanzanite_rust::RustAppExt;
+use tanzanite::Host;
 
 let host = Host::new();
 let cache = host.add_redis("cache");
@@ -164,14 +171,14 @@ host.add_rust_app("api", "../api/Cargo.toml")
 host.build()?.run().await
 ```
 
-The API receives `ConnectionStrings__cache` and `ConnectionStrings__appdb`. The PostgreSQL and MySQL integrations create logical databases when their data directories are first initialized. All three integrations register protocol checks and generated secret inputs. See [Connect to data services](docs/services.md#connect-to-data-services) for password overrides, storage locations and MySQL.
+The API receives `CACHE_REDIS_URL` and `APPDB_DATABASE_URL`. Since it references one Redis server and one database, it also receives `REDIS_URL` and `DATABASE_URL`. The PostgreSQL and MySQL integrations create logical databases when their data directories are first initialized. All three integrations register protocol checks and generated secret inputs. See [Connect to data services](docs/services.md#connect-to-data-services) for password overrides, storage locations and MySQL.
 
 ### Container storage and lifetime
 
 This Host uses a named volume for Redis data and reads an existing `redis.conf` file from the Host package directory. It leaves Redis running when the Host exits.
 
 ```rust
-use tanzanite_host::{ContainerLifetime, Host};
+use tanzanite::{ContainerLifetime, Host};
 
 let host = Host::new();
 let cache = host.add_container("cache", "redis:7")
@@ -203,7 +210,7 @@ Use `tanzanite stop cache` while the Host is running to stop Redis explicitly. A
 ### Build images, scale and control services
 
 ```rust
-use tanzanite_host::ResourceEvent;
+use tanzanite::ResourceEvent;
 
 let api = host.add_dockerfile("api", "../api")
     .dockerfile("Dockerfile.dev")
@@ -252,26 +259,35 @@ host.add_process("web", "./web")
     .wait(api);
 ```
 
-The Host sets `services__api__http__0` on `web` to a URL such as `http://127.0.0.1:50123`. A Rust client with the `tanzanite` crate can read it with `tanzanite::discovery::service_url("api", "http")?`. The [Node.js example](examples/monorepo) uses `process.env.services__api__http__0`. The published address stays the same across service restarts within the run.
+The Host sets `API_URL` and `API_HTTP_URL` on `web` to a URL such as `http://127.0.0.1:50123`. The published address stays the same across restarts within the run. Each application can read the environment directly, without a Tanzanite dependency.
 
-| Consumer configuration | Environment supplied by the Host |
+| Client | Read the URL |
 | --- | --- |
-| `.reference(api)` or `.reference("api")` | One `services__api__<endpoint>__0` URL per endpoint, unless the service exports a connection string. |
-| `.reference(cache)` in the Redis example | Only `ConnectionStrings__cache`, read with `tanzanite::discovery::connection_string("cache")?`. A provider can export a literal, a parameter or an expression using its own endpoints. |
-| `.reference(cache.get_endpoint("redis"))` | Only `services__cache__redis__0`, even when the service exports a connection string. |
-| `.reference_as(cache.get_endpoint("redis"), "store")` | The same URL under `services__store__redis__0`. Aliases are local to the consumer. Use ASCII letters and digits with optional single `-` or `_` separators. |
-| `.env("DB_ADDR", cache.get_endpoint("redis").address())` | A custom key containing `host:port`. Endpoint references also provide `.host()`, `.port()` and `.url()`. Explicit `.env()` settings take precedence over generated variables. |
+| Rust | `std::env::var("API_URL")?` |
+| JavaScript or TypeScript | `process.env.API_URL` |
+| Python | `os.environ["API_URL"]` |
+| .NET launched with `dotnet` | `configuration["services:api:http:0"]` |
+
+Rust, JavaScript, Python and generic workloads use `EnvStyle::Portable`. For `add_process` with a `dotnet` or `dotnet.exe` executable, the Host selects `EnvStyle::DotNet` and supplies `services__api__http__0`. Choose a style explicitly on the consumer with `.env_style(tanzanite::EnvStyle::DotNet)`, for example when .NET runs inside a container. See [environment variables by consumer](docs/services.md#environment-variables-by-consumer) for multiple databases, aliases and overrides.
+
+| Consumer configuration | Environment supplied by the Host in portable mode |
+| --- | --- |
+| `.reference(api)` or `.reference("api")` | `API_HTTP_URL` and `API_URL` for the HTTP service above. |
+| `.reference(cache)` in the Redis API example | `CACHE_URL` contains the custom connection string exported with `.connection_string(...)`. The built-in `add_redis` integration supplies a Redis URI instead. |
+| `.reference(cache.get_endpoint("redis"))` | `CACHE_REDIS_URL` and `CACHE_URL` contain the selected endpoint URL even when the provider exports a connection string. |
+| `.reference_as(cache.get_endpoint("redis"), "store")` | `STORE_REDIS_URL` and `STORE_URL` select the same endpoint under a consumer-local alias. |
+| `.env("DB_ADDR", cache.get_endpoint("redis").address())` | `DB_ADDR` contains `host:port`. Endpoint references also provide `.host()`, `.port()` and `.url()`. Explicit `.env()` settings take precedence over generated variables. |
 
 Local processes receive a published loopback address. Containers reach other containers at `<resource>.dev.internal:<target-port>` and local processes through a DCP tunnel at `host.tanzanite.internal:<assigned-port>`. The Host creates a shared network for the participating containers only when a container consumes an endpoint. Treat those containers as peers on the same network. The first tunnel may require an image download and build.
 
-The [logical URI resolver](docs/services.md#resolve-logical-http-urls) reads indexed addresses and rotates requests within a scheme. Enable `tanzanite`'s `http` feature for `discovery::HttpClient::new()?.get("https+http://api/products").await?`. Use `https` alone to require TLS.
+The optional [Rust URI resolver](docs/services.md#resolve-logical-http-urls) reads portable and indexed addresses and rotates requests within a scheme. Enable `tanzanite`'s `http` feature for `discovery::HttpClient::new()?.get("https+http://api/products").await?`. Use `https` alone to require TLS.
 
 ### Parameters, secrets and reference expressions
 
 Declare inputs once in the Host. Pass their handles to `.env()` or combine them with endpoint values using `expr!()`. This example reads `DB_PASSWORD` from the Host environment and gives both the database and the API the same password.
 
 ```rust
-use tanzanite_host::{expr, Host};
+use tanzanite::{expr, Host};
 
 let host = Host::new();
 let user = host.add_parameter("db-user").default("app");
@@ -291,7 +307,7 @@ db.connection_string(expr!(
 host.add_process("api", "./api").reference(db).wait(db);
 ```
 
-The API receives `ConnectionStrings__db`. A local process gets the published loopback address. A container on the discovery network gets `db.dev.internal` and port `5432`. Expressions may contain other expressions. They concatenate their parts literally. Choose values compatible with the target format or handle quoting and escaping for that format. For incremental assembly, use `ReferenceExpression::new().append("server=").append(sql.address())`.
+The API receives the custom connection string in `DB_URL`. A local process gets the published loopback address. A container on the discovery network gets `db.dev.internal` and port `5432`. Expressions may contain other expressions. They concatenate their parts literally. Choose values compatible with the target format or handle quoting and escaping for that format. For incremental assembly, use `ReferenceExpression::new().append("server=").append(sql.address())`.
 
 | Declaration | First environment key | Fallback key |
 |---|---|---|
@@ -313,7 +329,7 @@ host.add_process("worker", "./worker")
     .reference_as(orders, "store");
 ```
 
-The worker receives `ConnectionStrings__store`. An external connection has no workload to wait for. Use `.env("DATABASE_URL", orders)` to choose a different variable name.
+The worker receives `STORE_URL`. An external connection has no workload to wait for. Use `.env("DATABASE_URL", orders)` to choose a different variable name.
 
 **Secret handling.** The Host removes declared source keys from DCP's inherited environment and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and dashboard telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
 
@@ -359,10 +375,10 @@ Standalone tasks such as builds still run in declaration order before services. 
 
 - `http_health_check("/health")` sends a GET to the endpoint named `http`, or to the only endpoint on the service. Use `http_health_check_on("admin", "/ready")` for another endpoint. HTTP 2xx responses pass. The Host skips redirects and proxies.
 - `tcp_health_check("sql")` periodically opens a connection to the named backend port.
-- `health_check(name, callback)` accepts an async callback returning `tanzanite_host::HealthStatus` or `tanzanite_host::HealthReport`. It receives the resource name and a map of backend socket addresses. Use nonblocking operations and keep credentials out of report messages.
+- `health_check(name, callback)` accepts an async callback returning `tanzanite::HealthStatus` or `tanzanite::HealthReport`. It receives the resource name and a map of backend socket addresses. Use nonblocking operations and keep credentials out of report messages.
 
 ```rust
-use tanzanite_host::HealthReport;
+use tanzanite::HealthReport;
 
 host.add_process("worker", "./worker")
     .health_check("index", |_| async {
@@ -378,11 +394,9 @@ Checks run in parallel with a two-second timeout per check. Customize the policy
 
 ### JavaScript apps
 
-Add `tanzanite-javascript` to the Host to run a Node.js file directly or run a script from a project's `package.json`. Project paths are relative to the Host working directory. Both methods support `.http_endpoint()`, `.https_endpoint()`, `.env()`, `.arg()`, and `.wait_tcp()`.
+Enable the `javascript` feature to run a Node.js file directly or run a script from a project's `package.json`. Project paths are relative to the Host working directory. Both methods support `.http_endpoint()`, `.https_endpoint()`, `.env()`, `.arg()`, and `.wait_tcp()`.
 
 ```rust
-use tanzanite_javascript::JavaScriptAppExt;
-
 host.add_node_app("api", "../api", "server.mjs")?
     .http_endpoint("PORT");
 host.add_javascript_app("frontend", "../frontend", "dev")?
@@ -393,11 +407,10 @@ Both methods use `node` from `PATH`. When you run a Node.js file directly, `tanz
 
 #### Bun and Yarn
 
-Add `tanzanite-bun` or `tanzanite-yarn` to your Host dependencies to run package scripts with the project's package manager. Pass a directory containing `package.json` to run a script there, or select a workspace member as shown below. Install the project's dependencies before starting the Host.
+Enable the `bun` or `yarn` feature to run package scripts with the project's package manager. Pass a directory containing `package.json` to run a script there, or select a workspace member as shown below. Install the project's dependencies before starting the Host.
 
 ```rust
-use tanzanite_bun::{BunAppExt, BunWorkspace};
-use tanzanite_yarn::{YarnAppExt, YarnWorkspace};
+use tanzanite::{BunWorkspace, YarnWorkspace};
 
 let web = BunWorkspace::new("../frontend").filter("@acme/web");
 host.add_bun_script("web", web, "dev")?.http_endpoint("PORT");
@@ -411,22 +424,20 @@ host.add_yarn_script("api", api, "start")?.http_endpoint("PORT");
 
 ### Python apps
 
-Add `tanzanite-python` to the Host dependencies and import `PythonAppExt`. Use `add_python_app()` to run a file or `add_python_module()` to run a module with `python -m`. Both methods run in the project directory and accept ports, environment variables, and arguments in the same way as other process resources.
+Enable the `python` feature on the Host’s `tanzanite` dependency. Use `add_python_app()` to run a file or `add_python_module()` to run a module with `python -m`. Both methods run in the project directory and accept ports, environment variables, and arguments in the same way as other process resources.
 
 ```rust
-use tanzanite_python::PythonAppExt;
-
 host.add_python_app("api", "../api", "server.py")?
     .http_endpoint("PORT");
 host.add_python_module("jobs", "../backend", "workers.jobs")?
     .arg("--once");
 ```
 
-By default, Tanzanite uses the interpreter in the project's `.venv`. If no virtual environment exists, it uses `python3` on Unix or `python.exe` on Windows from `PATH`. An explicitly configured interpreter takes precedence. On Unix, for example, you can pass `tanzanite_python::PythonProject::new("../api").interpreter("env/bin/python")` in place of the project directory. Relative interpreter paths resolve from that project directory. Install any package dependencies in the selected environment before running the app. [Python virtual environments and interpreters](https://docs.python.org/3/library/venv.html#how-venvs-work)
+By default, Tanzanite uses the interpreter in the project's `.venv`. If no virtual environment exists, it uses `python3` on Unix or `python.exe` on Windows from `PATH`. An explicitly configured interpreter takes precedence. On Unix, for example, you can pass `tanzanite::PythonProject::new("../api").interpreter("env/bin/python")` in place of the project directory. Relative interpreter paths resolve from that project directory. Install any package dependencies in the selected environment before running the app. [Python virtual environments and interpreters](https://docs.python.org/3/library/venv.html#how-venvs-work)
 
 ### Use pnpm and Turborepo in a monorepo
 
-`tanzanite-pnpm` and `tanzanite-turbo` are independent Host integrations. Add the crates you need. pnpm selects a package in a workspace and runs a command in it. For example, you can select a Python service and run it with `pnpm exec python3 server.py`. Turborepo uses the repository's task graph and cache. [pnpm filtering](https://pnpm.io/filtering), [Turborepo task configuration](https://turborepo.dev/docs/reference/configuration)
+Enable the `pnpm` and `turbo` features for this example. pnpm selects a package in a workspace and runs a command in it. For example, you can select a Python service and run it with `pnpm exec python3 server.py`. Turborepo uses the repository's task graph and cache. [pnpm filtering](https://pnpm.io/filtering), [Turborepo task configuration](https://turborepo.dev/docs/reference/configuration)
 
 | Host API | Purpose |
 | --- | --- |
@@ -436,8 +447,7 @@ By default, Tanzanite uses the interpreter in the project's `.venv`. If no virtu
 | `add_turbo_task(name, workspace, task)` | Register a long-running Turbo task, such as a dev server, as a process |
 
 ```rust
-use tanzanite_pnpm::{PnpmAppExt, PnpmWorkspace};
-use tanzanite_turbo::{TurboAppExt, TurboWorkspace};
+use tanzanite::{PnpmWorkspace, TurboWorkspace};
 
 let web = TurboWorkspace::new("..").filter("@tanzanite/web");
 host.add_turbo_build("build-web", web.clone(), "build")?;
@@ -455,7 +465,7 @@ host.add_turbo_task("web", web, "dev")?
 
 The standalone `build-web` task runs before both services. To let the API start during the build, save the handle returned by `add_turbo_build(...)?` as `assets` and add `.wait_completion(assets)` to the web service.
 
-Workspace paths are relative to the Host working directory. Both integrations support multiple calls to `.filter()` and pass the selectors to the respective tool unchanged. pnpm requires `pnpm-workspace.yaml`, and Turbo requires `turbo.json` or `turbo.jsonc`. Add `PORT` and `services__api__http__0` to the dev task's `passThroughEnv` so the web server receives its port and the API URL. Register each server that needs a port as its own Host resource with a package filter so you can inspect it individually with `ps` and `logs`. The PID belongs to the command DCP launches.
+Workspace paths are relative to the Host working directory. Both integrations support multiple calls to `.filter()` and pass the selectors to the respective tool unchanged. pnpm requires `pnpm-workspace.yaml`, and Turbo requires `turbo.json` or `turbo.jsonc`. Add `PORT` and `API_URL` to the dev task's `passThroughEnv` so the web server receives its port and the API URL. Register each server that needs a port as its own Host resource with a package filter so you can inspect it individually with `ps` and `logs`. The PID belongs to the command DCP launches.
 
 To register a one-off pnpm script, use `host.add_pnpm_script("lint", workspace, "lint")?.run_to_completion();`. This standalone task runs before services start. Use [startup dependencies](#health-checks-and-startup-dependencies) to run a task after a service becomes ready. If the Host defines only one-off tasks, it cleans up the session and exits after the last task finishes. [Example with a Python API and a Node.js web app](examples/monorepo/README.md)
 
@@ -477,20 +487,10 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 
 | Path | Purpose |
 | --- | --- |
-| `crates/tanzanite` | Application model, resource builder, validation, session types, and optional Cargo support |
-| `crates/tanzanite-host` | Host runtime, DCP client, startup ordering, readiness checks, local session API and embedded dashboard |
-| [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
-| `crates/tanzanite-rust` | Optional integration that registers Cargo projects as Host processes |
-| `crates/tanzanite-javascript` | Optional integration that registers Node.js files and `package.json` scripts |
-| `crates/tanzanite-python` | Registers Python scripts and modules and selects their interpreters |
-| `crates/tanzanite-pnpm` | pnpm workspace selectors and execution of package scripts and executables |
-| `crates/tanzanite-bun` | Runs Bun package scripts with workspace filters and launches installed executables |
-| `crates/tanzanite-yarn` | Runs Yarn scripts and commands in a project or a named workspace |
-| `crates/tanzanite-turbo` | Registers Turborepo builds and dev server tasks |
-| `crates/tanzanite-redis` | Authenticated Redis and data volumes |
-| `crates/tanzanite-postgres`, `crates/tanzanite-mysql` | Database servers and logical databases |
-| `crates/tanzanite-testing` | Integration tests against an isolated application |
+| `crates/tanzanite` | Host, application model, DCP, telemetry, embedded dashboard, Compose and optional [integrations](crates/README.md#choose-an-integration) |
 | `crates/tanzanite-cli` | Project creation, diagnostics, resource control, Compose publication and deployment |
+| `crates/tanzanite-testing` | Dev dependency for tests against an isolated application |
+| [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
 | [`examples/hello-http`](examples/hello-http/README.md) | Run an HTTP server without Docker and inspect its assigned address and request logs |
 | [`examples/hello-javascript`](examples/hello-javascript/README.md) | Run a server using Node.js's built-in HTTP module through a package script |
 | [`examples/hello-python`](examples/hello-python/README.md) | Run an HTTP server built with the Python standard library |
@@ -505,7 +505,7 @@ To build a release package on an Apple Silicon machine, run the command below fr
 python3 scripts/package_cli.py --target aarch64-apple-darwin
 ```
 
-The packaging script downloads version 17.0.0 of the Microsoft NuGet package for the target, as pinned in the lockfile. It verifies the package's SHA-256 checksum and checks the DCP version and commit listed in the SBOM. It embeds the platform-specific DCP binaries, helper executables, licenses, and notices in the CLI. The script produces `dist/tanzanite-<target>.tar.gz` and its corresponding `.sha256` file. The archive also includes the notices under `licenses/dcp/`. [DCP package lockfile](crates/tanzanite-host/dcp-packages.lock.json)
+The packaging script downloads version 17.0.0 of the Microsoft NuGet package for the target, as pinned in the lockfile. It verifies the package's SHA-256 checksum and checks the DCP version and commit listed in the SBOM. It embeds the platform-specific DCP binaries, helper executables, licenses, and notices in the CLI. The script produces `dist/tanzanite-<target>.tar.gz` and its corresponding `.sha256` file. The archive also includes the notices under `licenses/dcp/`. [DCP package lockfile](crates/tanzanite/dcp-packages.lock.json)
 
 | Platform | Release targets |
 | --- | --- |
@@ -520,9 +520,9 @@ Windows cross-compilation also supports the corresponding `*-pc-windows-gnullvm`
 
 | Trigger | Workflow | What runs |
 | --- | --- | --- |
-| Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, Clippy, workspace tests and Python packaging tests. The dashboard runs its checks, tests and build in parallel. |
+| Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, individual feature checks, Clippy, workspace tests with all features and Python packaging tests. The dashboard runs its checks, tests and build in parallel. |
 | **Actions → Package and release Tanzanite → Run workflow** | [Package and release](.github/workflows/package.yml) | Release notes preview, workspace and packaging tests, a crates.io dry run, and a Host smoke test for each of the seven CLI archives. Nothing is published. |
-| Push a stable version tag such as `v0.4.0` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
+| Push a stable version tag such as `v0.5.0` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
 
 ### One-time setup
 
@@ -539,7 +539,7 @@ GitHub issues a [job token](https://docs.github.com/en/actions/concepts/security
 | Workflow filename | `package.yml` |
 | Environment name | `crates-io` |
 
-Crate settings for the [model](https://crates.io/crates/tanzanite/settings), [Host](https://crates.io/crates/tanzanite-host/settings), [CLI](https://crates.io/crates/tanzanite-cli/settings), [Rust](https://crates.io/crates/tanzanite-rust/settings), [JavaScript](https://crates.io/crates/tanzanite-javascript/settings), [Python](https://crates.io/crates/tanzanite-python/settings), [pnpm](https://crates.io/crates/tanzanite-pnpm/settings), [Bun](https://crates.io/crates/tanzanite-bun/settings), [Yarn](https://crates.io/crates/tanzanite-yarn/settings), [Turbo](https://crates.io/crates/tanzanite-turbo/settings), [Redis](https://crates.io/crates/tanzanite-redis/settings), [PostgreSQL](https://crates.io/crates/tanzanite-postgres/settings), [MySQL](https://crates.io/crates/tanzanite-mysql/settings) and [testing](https://crates.io/crates/tanzanite-testing/settings) packages. New crates need a first manual publication before registration.
+Configure the three packages in their respective settings pages for [tanzanite](https://crates.io/crates/tanzanite/settings), [tanzanite-cli](https://crates.io/crates/tanzanite-cli/settings) and [tanzanite-testing](https://crates.io/crates/tanzanite-testing/settings). New crates need a first manual publication before registration.
 
 ### Write and preview release notes
 
@@ -551,14 +551,14 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for d
 
 ### Release a version
 
-Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.4.0`, run
+Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.5.0`, run
 
 ```sh
-git tag -a v0.4.0 -m "Tanzanite v0.4.0"
-git push origin refs/tags/v0.4.0
+git tag -a v0.5.0 -m "Tanzanite v0.5.0"
+git push origin refs/tags/v0.5.0
 ```
 
-After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes and all 14 files only after every workspace crate is present on crates.io and matches the packaged checksum.
+After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes, seven CLI archives and seven checksums once all three crates are on crates.io and match the packaged checksums.
 
 When a release adds new crates, the **Publish to crates.io** job lists the unregistered names and waits up to 15 minutes after publishing their existing dependencies. For the [first publication](https://crates.io/docs/trusted-publishing), use an authenticated Cargo client from a clean checkout of the exact tagged commit with the workflow's Rust version. Run `cargo publish --locked --registry crates-io -p <new-crate>` for each listed crate in dependency order. Keep the local credential out of repository secrets and configure Trusted Publishing for subsequent versions.
 
@@ -581,7 +581,7 @@ Packaged releases work with the default settings. You can use the following sett
 | `TANZANITE_DASHBOARD_OPEN` | Set to `0` to suppress the browser or `1` to force it open. Unset uses [local dashboard defaults](#local-dashboard). CLI flags override environment settings. |
 
 ```sh
-cargo test --workspace --locked
+cargo test --workspace --all-features --locked
 python3 -m unittest discover -s scripts
 TANZANITE_TEST_ARCHIVE="$PWD/dist/tanzanite-aarch64-apple-darwin.tar.gz" \
   cargo test --locked -p tanzanite-cli --test bundle_smoke -- --ignored
@@ -602,16 +602,16 @@ The Redis, container options and container discovery tests need a running contai
 docker pull redis:7
 TANZANITE_TEST_CLI="$PWD/target/tanzanite-bin/tanzanite" TANZANITE_TEST_ENGINE=docker \
   cargo test --locked -p tanzanite-cli --test redis_e2e -- --ignored
-TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite-host --test container_options -- --ignored
-TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite-host --test container_discovery -- --ignored
+TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite --all-features --test container_options -- --ignored
+TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite --all-features --test container_discovery -- --ignored
 ```
 
 Run the local DCP integration tests for process cleanup, startup tasks, environment injection, secret masking and dashboard lifecycle.
 
 ```sh
-cargo test --locked -p tanzanite-host --lib dcp::pinned_dcp -- --ignored
-cargo test --locked -p tanzanite-host --test startup_tasks --test environment --test health_dependencies -- --ignored
-cargo test --locked -p tanzanite-host --test discovery -- --ignored
+cargo test --locked -p tanzanite --all-features --lib dcp::pinned_dcp -- --ignored
+cargo test --locked -p tanzanite --all-features --test startup_tasks --test environment --test health_dependencies -- --ignored
+cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard -- --ignored
 ```
 
@@ -620,7 +620,7 @@ The testing crate also exercises replica traffic, interactive stdin on Unix, man
 ```sh
 cargo test --locked -p tanzanite-testing --test session -- --ignored
 cargo test --locked -p tanzanite-testing --test containers -- --ignored
-cargo test --locked -p tanzanite-host --lib all_grpc_services -- --ignored
+cargo test --locked -p tanzanite --all-features --lib all_grpc_services -- --ignored
 ```
 
 ### Debug a CLI integration test

@@ -71,7 +71,7 @@ fn write_host(directory: &Path) -> Result<()> {
     let root = support::workspace_root();
     fs::create_dir_all(directory)?;
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pnpm_host.rs");
-    let mut manifest = format!(
+    let manifest = format!(
         r#"[workspace]
 [package]
 name = "pnpm-install-check"
@@ -82,13 +82,11 @@ name = "pnpm-install-check"
 path = {}
 [dependencies]
 tokio = {{ version = "1", features = ["rt", "macros"] }}
+tanzanite = {{ path = {}, features = ["pnpm", "turbo"] }}
 "#,
-        support::toml_path(&source)?
+        support::toml_path(&source)?,
+        support::toml_path(&root.join("crates/tanzanite"))?,
     );
-    for name in ["tanzanite-host", "tanzanite-pnpm", "tanzanite-turbo"] {
-        let path = support::toml_path(&root.join("crates").join(name))?;
-        manifest.push_str(&format!("{name} = {{ path = {path} }}\n"));
-    }
     fs::write(directory.join("Cargo.toml"), manifest)?;
     fs::copy(root.join("Cargo.lock"), directory.join("Cargo.lock"))?;
     Ok(())

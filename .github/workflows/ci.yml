@@ -30,6 +30,13 @@ jobs:
           rustup default "$RUST_VERSION"
       - run: cargo fmt --all -- --check
       - run: python3 -m unittest discover -s scripts
+      - name: Check the model, standalone CLI and individual features
+        run: |
+          cargo check --locked -p tanzanite --no-default-features
+          cargo check --locked -p tanzanite-cli
+          for feature in host http rust javascript python bun pnpm yarn turbo redis postgres mysql; do
+            cargo check --locked -p tanzanite --no-default-features --features "$feature"
+          done
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
 

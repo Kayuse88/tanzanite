@@ -6,6 +6,5 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-tanzanite-host.workspace = true
-tanzanite-rust = { path = "../../../crates/tanzanite-rust" }
+tanzanite = { workspace = true, features = ["rust"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

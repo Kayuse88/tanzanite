@@ -176,7 +176,7 @@ impl ResourceBuilder {
     }
 
     /// Declare an external connection string without launching a workload.
-    /// The Host checks `TANZANITE_CONNECTION_STRING_DB` then `ConnectionStrings__db`
+    /// The Host checks `TANZANITE_CONNECTION_STRING_DB` then `DB_URL`
     /// for a declaration named `db`. Use `reference()` or `reference_as()` to import it.
     pub fn add_connection_string(&self, name: impl Into<String>) -> Parameter<'_> {
         self.register_parameter(name.into(), ParameterKind::ConnectionString)
@@ -307,7 +307,7 @@ mod tests {
             EnvValue::Parameter("db-password".into())
         );
         assert_eq!(
-            model.reference_env(&model.resources[1]).unwrap()["ConnectionStrings__db"],
+            model.reference_env(&model.resources[1]).unwrap()["DB_URL"],
             connection.into()
         );
         assert!(!format!("{model:?}").contains("private-value"));
@@ -322,7 +322,7 @@ mod tests {
             .reference(db)
             .reference_as(borrowed, "orders")
             .reference_as("orders-db", "orders")
-            .env("ConnectionStrings__orders-db", "manual");
+            .env("ORDERS_DB_URL", "manual");
         app.validate().unwrap();
 
         let model = app.model();
@@ -332,10 +332,7 @@ mod tests {
         assert_eq!(consumer.references.len(), 2);
         assert_eq!(
             model.reference_env(consumer).unwrap(),
-            BTreeMap::from([(
-                "ConnectionStrings__orders".into(),
-                EnvValue::Parameter("orders-db".into())
-            ),])
+            BTreeMap::from([("ORDERS_URL".into(), EnvValue::Parameter("orders-db".into())),])
         );
         assert_eq!(
             model.parameters[0].env_keys(),
@@ -439,7 +436,7 @@ mod tests {
                 "collision" => {
                     api.reference_as(app.add_container("other", "db").endpoint("sql", 5432), "db")
                 }
-                _ => api.http_endpoint("ConnectionStrings__db"),
+                _ => api.http_endpoint("DB_URL"),
             };
             let error = app.validate().unwrap_err().to_string();
             assert!(error.contains(reason), "{case}: {error}");

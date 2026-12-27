@@ -18,14 +18,14 @@ With stable Rust installed, create a new project.
 ```sh
 cargo new host
 cd host
-cargo add tanzanite-host@0.4 anyhow
+cargo add tanzanite@0.5 anyhow
 cargo add tokio@1 --features macros,rt-multi-thread
 ```
 
 Replace `src/main.rs` with this one-off task. It runs the Rust compiler's version check and exits when the command finishes.
 
 ```rust
-use tanzanite_host::Host;
+use tanzanite::Host;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -55,7 +55,7 @@ host.add_container("cache", "redis:7")
     .endpoint("redis", 6379);
 ```
 
-The default `Session` lifetime removes the container when the Host exits and keeps the named volume. Add `.lifetime(tanzanite_host::ContainerLifetime::Persistent)` to leave the container running for reuse. Use `.bind_mount()` or `.bind_mount_read_only()` to mount an existing file or directory from the Host. See [container storage and lifetime](https://github.com/Kayuse88/tanzanite#container-storage-and-lifetime).
+The default `Session` lifetime removes the container when the Host exits and keeps the named volume. Add `.lifetime(tanzanite::ContainerLifetime::Persistent)` to leave the container running for reuse. Use `.bind_mount()` or `.bind_mount_read_only()` to mount an existing file or directory from the Host. See [container storage and lifetime](https://github.com/Kayuse88/tanzanite#container-storage-and-lifetime).
 
 ## Discover a service
 
@@ -72,12 +72,12 @@ host.add_process("web", "./web")
 
 `http_endpoint("PORT")` passes a DCP-assigned listening port to the local API in `PORT`. For fixed ports, use `http_endpoint(8080)` or `https_endpoint(8443)` on a process or container. HTTPS requires the service to configure TLS. Use `api.get_endpoint("http")` to reference just the HTTP endpoint.
 
-The Host sets `services__api__http__0` on `web`. Rust clients can use `tanzanite::discovery::service_url("api", "http")?` to read the URL. See [service discovery and references](https://github.com/Kayuse88/tanzanite#service-discovery-and-references) for connection strings, aliases and container networking.
+The Host supplies `API_URL` and `API_HTTP_URL` to `web`. Clients need no Tanzanite dependency. Read `std::env::var("API_URL")?` in Rust, `process.env.API_URL` in Node.js or `os.environ["API_URL"]` in Python. A process launched with `dotnet` receives `services__api__http__0` automatically. Add `.env_style(tanzanite::EnvStyle::DotNet)` to select that convention for a container. See [service discovery and references](https://github.com/Kayuse88/tanzanite#service-discovery-and-references) for connection strings, aliases and container networking.
 
 ## Parameters and secrets
 
 ```rust
-use tanzanite_host::expr;
+use tanzanite::expr;
 
 let user = host.add_parameter("db-user").default("app");
 let password = host.add_secret("db-password").from_env("DB_PASSWORD");
@@ -93,7 +93,7 @@ db.connection_string(expr!(
 host.add_process("worker", "./worker").reference(db);
 ```
 
-Supply `DB_PASSWORD` to the Host. It resolves inputs at startup and builds `ConnectionStrings__db` for the worker's network. Expressions join values literally. Use `host.add_connection_string("orders")` for an existing database or `host.add_secret("key").generate()` for a per-run secret. See [parameters, secrets and reference expressions](https://github.com/Kayuse88/tanzanite#parameters-secrets-and-reference-expressions) for lookup rules and masking limits.
+Supply `DB_PASSWORD` to the Host. It resolves inputs at startup and builds `DB_URL` for the worker's network. Expressions join values literally. Use `host.add_connection_string("orders")` for an existing database or `host.add_secret("key").generate()` for a per-run secret. See [parameters, secrets and reference expressions](https://github.com/Kayuse88/tanzanite#parameters-secrets-and-reference-expressions) for lookup rules and masking limits.
 
 ## Wait for services and tasks
 
@@ -120,49 +120,55 @@ Use the Resources page or `tanzanite ps` to see health separately from process s
 
 ## Choose an integration
 
-Add the crates you need alongside `tanzanite-host`. Keep the Host and its integrations on the same release line, for example `cargo add tanzanite-rust@0.4`.
+The `tanzanite` crate includes the Host and all built-in integrations. Enable the Cargo features you need on the Host. For example, run `tanzanite add redis` in your project or edit the Host manifest.
 
-| Crate | What it runs |
+```toml
+[dependencies]
+tanzanite = { version = "0.5", features = ["rust", "redis", "postgres"] }
+
+[dev-dependencies]
+tanzanite-testing = "0.5"
+```
+
+```rust
+let cache = host.add_redis("cache");
+let orders = host.add_postgres("pg").add_database("orders");
+host.add_rust_app("api", "../api/Cargo.toml")
+    .reference(cache).wait(cache)
+    .reference(orders).wait(orders);
+```
+
+The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well as `CACHE_REDIS_URL` and `ORDERS_DATABASE_URL`. With multiple databases, use the named variables or pick one with `.env("DATABASE_URL", orders)`. See [environment variables by consumer](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#environment-variables-by-consumer).
+
+| Cargo feature | What it enables |
 | --- | --- |
-| `tanzanite-rust` | Binaries built from Cargo projects |
-| `tanzanite-javascript` | Node.js files and package scripts |
-| `tanzanite-python` | Python files and modules |
-| `tanzanite-bun`, `tanzanite-pnpm`, `tanzanite-yarn` | Package scripts and workspace commands |
-| `tanzanite-turbo` | Turborepo builds and development servers |
-| `tanzanite-redis` | `RedisExt::add_redis` with authentication and readiness |
-| `tanzanite-postgres` | `PostgresExt::add_postgres` with logical databases |
-| `tanzanite-mysql` | `MySqlExt::add_mysql` with logical databases |
-| `tanzanite-testing` | `TestApp` for in-process Host integration tests |
+| `host` (default) | Processes, containers, DCP, dashboard, telemetry and Compose |
+| `rust` | Binaries built from Cargo projects |
+| `javascript` | Node.js files and package scripts |
+| `python` | Python files and modules |
+| `bun`, `pnpm`, `yarn` | Package scripts and workspace commands |
+| `turbo` | Turborepo builds and development servers |
+| `redis` | `add_redis` with authentication and readiness |
+| `postgres`, `mysql` | `add_postgres` and `add_mysql` with logical databases |
+| `frontend` | JavaScript, Bun, pnpm, Yarn and Turbo |
+| `databases` | Redis, PostgreSQL and MySQL |
+| `full` | All integrations and the optional Rust HTTP client |
 
-For more examples, see the [project guide](https://github.com/Kayuse88/tanzanite#readme).
+Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing` to add `tanzanite-testing` as a dev dependency for [in-process integration tests](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#write-integration-tests).
 
 ## Build an integration
 
-Depend on `tanzanite` for the application model and implement an extension trait on `tanzanite::ResourceBuilder`. A `tanzanite_host::Host` gives you access to those methods and runs the application through DCP. Enable the optional `cargo` feature on `tanzanite` if your integration builds Cargo projects.
+Depend on `tanzanite` with `default-features = false` for the application model and implement an extension trait on `tanzanite::ResourceBuilder`. A `tanzanite::Host` gives you access to those methods and runs the application through DCP. Enable the optional `cargo` feature on `tanzanite` if your integration builds Cargo projects.
 
 Use `&self` on registration methods so callers can hold several resource handles at once. Return the handle from `add_process` or `add_process_with` after configuring it. During configuration, `ResourceBuilder::model()` returns an owned snapshot. After `Host::build()`, `Application::model()` borrows the validated model.
 
-## Upgrade from 0.3
+## Upgrade from 0.4
 
-Update the Host, CLI and integration crates together to 0.4. Start a project with `tanzanite new storefront`, or use `tanzanite init` in an existing Cargo package. [The integration guide](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md) covers `add_dockerfile`, replicas, lifecycle events, service discovery and session certificates. Use [Docker Compose publication](https://github.com/Kayuse88/tanzanite/blob/main/docs/compose.md) for container deployment.
+1. Replace the separate Host and integration dependencies with `tanzanite = "0.5"` and the [features](#choose-an-integration) you use. Update the CLI and any `tanzanite-testing` dev dependency to 0.5.
+2. Import `tanzanite::Host` and any types such as `tanzanite::RustApp` directly. Remove built-in extension trait imports. The methods are now available on the builder.
+3. Check the names applications read from their environment. Use `.env_style(tanzanite::EnvStyle::DotNet)` on a consumer that expects the previous `services__…` and `ConnectionStrings__…` names. Use `.env()` to set an exact key.
 
-If you construct model structs directly, account for the new lifecycle, deployment and integration fields. Exhaustive matches must cover `EnvValue::UrlParameter` and `MountSource::ProjectVolume`. Existing builder calls continue to work. HTTP probes now use TLS when the endpoint scheme is `https`.
-
-## Upgrade from 0.2
-
-Update the CLI, Host and integration crates to 0.3 together. Existing `host.run().await` calls still work.
-
-| In 0.2 | In 0.3 |
-| --- | --- |
-| `.tcp("sql", 5432)` | `.endpoint("sql", 5432)` |
-| `db.endpoint("sql")` | `db.get_endpoint("sql")` |
-| `.wait_for_tcp(sql)` | `.wait_tcp(sql)` |
-
-Resource configuration methods return copyable handles. If you maintain an integration, use `&self` to register resources and account for the owned snapshot returned by `ResourceBuilder::model()`. The Turbo integration now returns the build task handle from `add_turbo_build()`.
-
-## Upgrade from 0.1
-
-Replace `tanzanite-apphost` with `tanzanite-host` and update `use tanzanite_apphost::AppHost` to `use tanzanite_host::Host`. Change `AppHost::new()` to `Host::new()` and follow the [0.2 migration steps](#upgrade-from-02). The CLI recognizes both `host/` and the older `apphost/` directory.
+For older projects, see the [earlier migration guides](https://github.com/Kayuse88/tanzanite/blob/v0.4.0/crates/README.md#upgrade-from-03).
 
 ## License
 

@@ -2,13 +2,17 @@
 //!
 //! Use the name passed to `reference` or the consumer's local alias
 //! from `reference_as`. These helpers read the same environment variables
-//! that are available to non-Rust workloads.
+//! that are available to non-Rust workloads. Portable names take precedence
+//! over .NET names for the same endpoint or connection.
 
 use std::collections::BTreeMap;
+use std::env::VarError;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Result};
 use url::Url;
+
+use crate::{reference::env_segment, ConnectionKind};
 
 pub(crate) fn service_key(service: &str, endpoint: &str) -> String {
     format!("services__{service}__{endpoint}__0")
@@ -18,19 +22,69 @@ pub(crate) fn connection_key(service: &str) -> String {
     format!("ConnectionStrings__{service}")
 }
 
+pub(crate) fn portable_service_key(service: &str, endpoint: &str) -> String {
+    format!("{}_{}_URL", env_segment(service), env_segment(endpoint))
+}
+
+pub(crate) fn portable_connection_key(service: &str, kind: ConnectionKind) -> String {
+    let suffix = match kind {
+        ConnectionKind::Generic => "URL",
+        ConnectionKind::Database => "DATABASE_URL",
+        ConnectionKind::Redis => "REDIS_URL",
+    };
+    format!("{}_{suffix}", env_segment(service))
+}
+
 /// Read the URL of a named endpoint, for example `service_url("api", "http")`.
 pub fn service_url(service: &str, endpoint: &str) -> Result<String> {
-    read(service_key(service, endpoint))
+    let value = read(&[
+        portable_service_key(service, endpoint),
+        service_key(service, endpoint),
+    ])?;
+    anyhow::ensure!(
+        is_endpoint_url(&value),
+        "invalid discovery address for '{service}.{endpoint}'"
+    );
+    Ok(value)
+}
+
+// A portable connection string and a named endpoint can share a key like
+// CACHE_REDIS_URL. Keep credentials out of endpoint lookups and snapshots.
+fn is_endpoint_url(value: &str) -> bool {
+    Url::parse(value).is_ok_and(|url| {
+        url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
 }
 
 /// Read the connection string exported by a referenced service.
 pub fn connection_string(service: &str) -> Result<String> {
-    read(connection_key(service))
+    read(&[
+        portable_connection_key(service, ConnectionKind::Generic),
+        portable_connection_key(service, ConnectionKind::Redis),
+        portable_connection_key(service, ConnectionKind::Database),
+        connection_key(service),
+    ])
 }
 
-fn read(key: String) -> Result<String> {
-    // VarError::NotUnicode carries the original value, which may contain credentials.
-    std::env::var(&key).map_err(|_| anyhow!("missing or invalid discovery variable '{key}'"))
+fn read(keys: &[String]) -> Result<String> {
+    for key in keys {
+        match std::env::var(key) {
+            Ok(value) => return Ok(value),
+            Err(VarError::NotPresent) => continue,
+            // Never propagate NotUnicode's original value. It may contain credentials.
+            Err(VarError::NotUnicode(_)) => {
+                return Err(anyhow!("invalid discovery variable '{key}'"))
+            }
+        }
+    }
+    Err(anyhow!(
+        "missing discovery variable, expected one of {}",
+        keys.join(", ")
+    ))
 }
 
 /// Encode a URI component without changing RFC 3986 unreserved bytes.
@@ -46,11 +100,12 @@ pub fn encode_component(value: &str) -> String {
 type Route = (String, String);
 type Rotation = (Route, String);
 
-/// A snapshot of indexed service-discovery variables. Clones share round-robin
+/// A snapshot of portable and indexed discovery variables. Clones share round-robin
 /// cursors. Recreate it to pick up an externally changed configuration.
 #[derive(Clone, Default)]
 pub struct Resolver {
-    routes: Arc<BTreeMap<Route, BTreeMap<u32, String>>>,
+    portable: Arc<BTreeMap<String, String>>,
+    routes: Arc<BTreeMap<Route, Vec<String>>>,
     next: Arc<Mutex<BTreeMap<Rotation, usize>>>,
 }
 
@@ -58,7 +113,7 @@ impl Resolver {
     pub fn from_env() -> Self {
         Self::from_pairs(std::env::vars_os().filter_map(|(k, v)| {
             let key = k.into_string().ok()?;
-            key.starts_with("services__")
+            (key.starts_with("services__") || key.ends_with("_URL"))
                 .then(|| (key, v.into_string().unwrap_or_default()))
         }))
     }
@@ -67,9 +122,19 @@ impl Resolver {
     pub fn from_pairs(
         pairs: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>,
     ) -> Self {
+        let mut portable = BTreeMap::new();
         let mut routes = BTreeMap::<_, BTreeMap<u32, String>>::new();
         for (key, value) in pairs {
             let key = key.into();
+            if key.ends_with("_URL") {
+                // Both segments may contain underscores. Keep the entire key
+                // and construct the matching spelling when the route is known.
+                let value = value.into();
+                if is_endpoint_url(&value) {
+                    portable.insert(key, value);
+                }
+                continue;
+            }
             let Some(route) = key.strip_prefix("services__") else {
                 continue;
             };
@@ -85,21 +150,32 @@ impl Resolver {
                 }
             }
         }
+        let routes = routes
+            .into_iter()
+            .map(|(route, indexed)| (route, indexed.into_values().collect()))
+            .collect();
         Self {
+            portable: Arc::new(portable),
             routes: Arc::new(routes),
             ..Default::default()
         }
     }
 
-    /// Read every address in numeric index order, including sparse indices.
+    fn addresses(&self, route: &Route) -> Option<&[String]> {
+        self.portable
+            .get(&portable_service_key(&route.0, &route.1))
+            .map(std::slice::from_ref)
+            .or_else(|| self.routes.get(route).map(Vec::as_slice))
+    }
+
+    /// Read the portable endpoint URL or .NET addresses in numeric index order.
     pub fn urls(&self, service: &str, endpoint: &str) -> Result<Vec<String>> {
-        self.routes
-            .get(&(service.to_ascii_lowercase(), endpoint.to_ascii_lowercase()))
-            .map(|v| v.values().cloned().collect())
+        self.addresses(&(service.to_ascii_lowercase(), endpoint.to_ascii_lowercase()))
+            .map(<[_]>::to_vec)
             .ok_or_else(|| anyhow!("no discovery addresses for '{service}.{endpoint}'"))
     }
 
-    /// Resolve a logical URI such as `https+http://catalog/products?limit=1`.
+    /// Resolve a logical HTTP URI such as `https+http://catalog/products?limit=1`.
     /// Use `https://_admin.catalog/health` to select the named `admin` endpoint.
     /// Alternatives are tried in scheme order, rotating within each endpoint and scheme.
     pub fn resolve_all(&self, logical: &str) -> Result<Vec<String>> {
@@ -130,12 +206,16 @@ impl Resolver {
         );
         let mut results = Vec::new();
         for scheme in url.scheme().split('+') {
+            // Only HTTP addresses are eligible for HTTP fallback.
+            if !matches!(scheme, "http" | "https") {
+                continue;
+            }
             let key = (service.to_owned(), named.unwrap_or(scheme).to_owned());
-            let Some(addresses) = self.routes.get(&key) else {
+            let Some(addresses) = self.addresses(&key) else {
                 continue;
             };
             let mut group = Vec::new();
-            for raw in addresses.values() {
+            for raw in addresses {
                 let Ok(mut base) = Url::parse(raw) else {
                     continue;
                 };
@@ -265,6 +345,96 @@ fn unreachable(error: &reqwest::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_routes_match_full_keys_and_shadow_only_the_same_endpoint() -> Result<()> {
+        let resolver = Resolver::from_pairs([
+            ("CATALOG_API_URL", "https://shortcut"),
+            ("CATALOG_API_HTTP_URL", "http://public:8080"),
+            ("CATALOG_API_ADMIN_UI_URL", "https://private:8443/root"),
+            ("services__catalog-api__http__0", "http://legacy"),
+            ("services__catalog-api__https__0", "https://secure"),
+            ("_2ND_API_HTTP_URL", "http://second"),
+        ]);
+        assert_eq!(
+            resolver.urls("catalog-api", "http")?,
+            ["http://public:8080"]
+        );
+        assert_eq!(
+            resolver.resolve_all("https+http://catalog-api/items")?,
+            ["https://secure/items", "http://public:8080/items"]
+        );
+        assert_eq!(
+            resolver.resolve("https://_Admin-UI.Catalog-API/status?all=1")?,
+            "https://private:8443/root/status?all=1"
+        );
+        assert_eq!(resolver.resolve("http://2nd-api")?, "http://second/");
+        assert!(resolver.urls("catalog-api", "missing").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn connection_urls_are_not_http_candidates() {
+        let resolver = Resolver::from_pairs([
+            ("STORE_DATABASE_URL", "postgresql://db/private"),
+            ("STORE_URL", "https://not-an-endpoint"),
+            ("STORE_REDIS_URL", "redis://default:secret@cache:6379"),
+            ("STORE_ADMIN_URL", "https://user:secret@admin"),
+            ("STORE_PRIVATE_URL", "https://admin/?token=secret"),
+        ]);
+        for endpoint in ["redis", "admin", "private"] {
+            assert!(resolver.urls("store", endpoint).is_err());
+        }
+        for logical in [
+            "https+http://store",
+            "https+postgresql://_database.store",
+            "http+redis://store",
+            "https://_admin.store",
+        ] {
+            let error = resolver.resolve_all(logical).unwrap_err().to_string();
+            assert!(!error.contains("secret") && !error.contains("private"));
+        }
+    }
+
+    #[test]
+    fn discovery_helpers_read_process_environment() -> Result<()> {
+        // Isolate process-wide variables and the lazy default resolver from other tests.
+        const CHILD: &str = "TANZANITE_DISCOVERY_HELPER_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "discovery::tests::discovery_helpers_read_process_environment",
+                ])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("CATALOG_API_HTTP_URL", "http://portable")
+                .env("services__catalog-api__http__0", "http://legacy")
+                .env("services__old__http__0", "http://old")
+                .env("CACHE_REDIS_URL", "redis://default:secret@cache")
+                .env("ORDERS_DB_DATABASE_URL", "postgresql://orders")
+                .env("EXTERNAL_URL", "custom")
+                .env("ConnectionStrings__external", "legacy")
+                .env("ConnectionStrings__other", "other")
+                .status()?;
+            assert!(status.success());
+            return Ok(());
+        }
+        assert_eq!(service_url("catalog-api", "http")?, "http://portable");
+        assert_eq!(service_urls("catalog-api", "http")?, ["http://portable"]);
+        assert_eq!(
+            resolve("http://catalog-api/items")?,
+            "http://portable/items"
+        );
+        assert_eq!(service_url("old", "http")?, "http://old");
+        assert!(service_url("cache", "redis").is_err());
+        assert_eq!(connection_string("cache")?, "redis://default:secret@cache");
+        assert_eq!(connection_string("orders-db")?, "postgresql://orders");
+        assert_eq!(connection_string("external")?, "custom");
+        assert_eq!(connection_string("other")?, "other");
+        assert!(connection_string("missing").is_err());
+        Ok(())
+    }
 
     #[test]
     fn named_routes_keep_schemes_separate_and_never_cross_endpoints() -> Result<()> {

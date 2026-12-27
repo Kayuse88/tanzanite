@@ -1,7 +1,5 @@
 use anyhow::Result;
-use tanzanite_host::Host;
-use tanzanite_pnpm::{PnpmAppExt, PnpmWorkspace};
-use tanzanite_turbo::{TurboAppExt, TurboWorkspace};
+use tanzanite::{Host, PnpmWorkspace, TurboWorkspace};
 
 #[tokio::main]
 async fn main() -> Result<()> {

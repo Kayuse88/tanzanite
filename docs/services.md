@@ -11,16 +11,14 @@ tanzanite run --no-open
 
 The default `http` template creates a standalone `host/` and a Rust `web/` service with a Dockerfile. Other options are `--template redis` for an authenticated Redis server with persistent data and `--template minimal` for a single startup task. Use `tanzanite init` in an existing Cargo binary package to register that application without changing its source or manifest. An existing `host/` directory is left alone.
 
-`tanzanite add redis` adds the integration to the Host manifest. The supported names are `redis`, `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn`, `turbo` and `testing`. Testing goes in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
+`tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use `tanzanite add testing` to put `tanzanite-testing` in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
 
 ## Connect to data services
 
+This example uses the `rust` and `databases` features of `tanzanite`.
+
 ```rust
-use tanzanite_host::Host;
-use tanzanite_mysql::MySqlExt;
-use tanzanite_postgres::PostgresExt;
-use tanzanite_redis::RedisExt;
-use tanzanite_rust::RustAppExt;
+use tanzanite::Host;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -45,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
 | PostgreSQL | `postgres:17` | `postgres` on 5432 | `/var/lib/postgresql/data` | `postgres` |
 | MySQL | `mysql:8.4` | `mysql` on 3306 | `/var/lib/mysql` | `root` |
 
-The API gets `ConnectionStrings__cache`, `ConnectionStrings__orders` and `ConnectionStrings__inventory`. Use `tanzanite::discovery::connection_string("orders")?` in Rust. The Host escapes passwords for the URI and uses the address visible to each consumer. Waiting on a logical database waits for the parent server's protocol probe. This verifies that the server is listening. Test application credentials and schema access separately.
+The API gets `CACHE_REDIS_URL`, `REDIS_URL`, `ORDERS_DATABASE_URL` and `INVENTORY_DATABASE_URL`. Read a URI with `std::env::var("ORDERS_DATABASE_URL")?`. The Host escapes passwords for the URI and uses the address visible to each consumer. Waiting on a logical database waits for the parent server's protocol probe. This verifies that the server is listening. Test application credentials and schema access separately.
 
 The first `add_database` sets the server image's database variable. Extra names produce initialization SQL for the image. Both mechanisms run on initial creation of the data directory. Adding another name to an existing volume requires a migration. Each name must be a valid identifier of up to 63 ASCII letters and digits with single hyphen or underscore separators. Use `.reference_as(orders, "store")` for a different consumer key. Use `.data_volume_named("orders-data")` to select an exact volume name.
 
@@ -60,11 +58,48 @@ let pg = host.add_postgres_password("pg", password).data_volume();
 
 These images and admin credentials are for local development. For production or a shared database, provision least-privilege credentials separately and use `add_connection_string`.
 
+## Environment variables by consumer
+
+The Host resolves references for each process or container. Clients read environment variables with their usual language APIs. They can keep using their own database drivers and HTTP libraries. Enable the `python`, `redis` and `postgres` features on the Host for this example.
+
+```rust
+let catalog = host.add_process("catalog", "./catalog").http_endpoint("PORT");
+let cache = host.add_redis("cache");
+let orders = host.add_postgres("pg").add_database("orders");
+
+host.add_python_app("worker", "../worker", "main.py")?
+    .reference(catalog)
+    .reference(cache)
+    .reference(orders)
+    .wait(orders);
+
+host.add_process("backend", "dotnet").arg("Backend.dll")
+    .reference(catalog)
+    .reference(cache)
+    .reference(orders);
+```
+
+| Reference | Portable | .NET |
+| --- | --- | --- |
+| `.reference(catalog)` | `CATALOG_URL`, `CATALOG_HTTP_URL` | `services__catalog__http__0` |
+| `.reference(cache)` | `CACHE_REDIS_URL`, `REDIS_URL` | `ConnectionStrings__cache` |
+| `.reference(orders)` | `ORDERS_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__orders` |
+| `.reference_as(orders, "order-store")` | `ORDER_STORE_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__order-store` |
+
+The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `process.env.DATABASE_URL` and a Rust service uses `std::env::var("DATABASE_URL")?`. A .NET app can look up `configuration.GetConnectionString("orders")`. The connection value is the URI exported by the provider. Use a compatible driver or supply a custom connection string.
+
+- **Style selection.** Rust, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
+- **Names and aliases.** An alias applies to one consumer. Use ASCII letters and digits with optional single `-` or `_` separators. Portable names convert letters to uppercase, replace hyphens with underscores and prefix a leading digit with `_`. Use distinct aliases if two names would generate the same key. Custom and external connection strings use `<NAME>_URL` in portable mode. On a custom provider, pair `.connection_string(...)` with `.connection_kind(tanzanite::ConnectionKind::Database)` or `.connection_kind(tanzanite::ConnectionKind::Redis)` to opt into the built-in naming conventions.
+- **Endpoints.** A portable reference to a service exposes one `<NAME>_<ENDPOINT>_URL` per selected endpoint. The short `<NAME>_URL` selects the only endpoint or prefers the endpoint named `https`, then `http`. With several other names the Host omits the short key. An exported connection string takes precedence for references to the whole service. To import a specific endpoint, use `.reference(catalog.get_endpoint("http"))`.
+- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
+- **Exact keys.** Use `.env("APP_REDIS", cache)`, `.env("ORDERS_DSN", orders)` or `.env("BACKEND", catalog)` to match an existing app. Explicit keys take precedence over generated keys. You can omit `.reference()` if the application only needs the explicit values.
+- **Startup.** Use `.wait()` separately to delay startup until a dependency is ready. [Compose](compose.md) uses the same variable names and resolves addresses on its own network.
+
 ## Control startup and lifetime
 
 ```rust
 use std::time::Duration;
-use tanzanite_host::{OtlpProtocol, ResourceEvent};
+use tanzanite::{OtlpProtocol, ResourceEvent};
 
 let worker = host.add_process("worker", "./worker")
     .http_endpoint("PORT")
@@ -104,11 +139,11 @@ tanzanite restart worker
 
 ## Resolve logical HTTP URLs
 
-Enable the `http` feature on the **consumer's** `tanzanite` dependency.
+For ordinary HTTP requests a consumer can pass `CATALOG_URL` directly to its existing client. For logical URLs in Rust, you can opt into Tanzanite’s resolver by enabling `http` on the consumer and disabling the default Host runtime.
 
 ```toml
 [dependencies]
-tanzanite = { version = "0.4", features = ["http"] }
+tanzanite = { version = "0.5", default-features = false, features = ["http"] }
 ```
 
 ```rust
@@ -116,9 +151,9 @@ let client = tanzanite::discovery::HttpClient::new()?;
 let response = client.get("https+http://catalog/products?limit=10").await?;
 ```
 
-A consumer that calls `.reference(catalog)` can address it through its logical name. `https+http` permits fallback to HTTP if the HTTPS endpoint is absent or unreachable. A certificate verification failure ends the request. Use `https` alone when encrypted transport is required. The resolver reads indexed `services__catalog__https__0`, `services__catalog__https__1`, etc., rotates candidates within each scheme, and keeps the path and query. A regular HTTP error response is returned immediately. Use `service_urls`, `resolve` or `resolve_all` to integrate another client. `Resolver::from_pairs` accepts explicit configuration for tests. DCP replicas typically share one public address.
+A consumer that calls `.reference(catalog)` can address it through its logical name. `https+http` permits fallback to HTTP if the HTTPS endpoint is absent or unreachable. A certificate verification failure ends the request. Use `https` alone when encrypted transport is required. The resolver accepts portable names such as `CATALOG_HTTPS_URL` and indexed names such as `services__catalog__https__0` and `services__catalog__https__1`. A portable endpoint takes precedence over indexed entries for the same endpoint. The resolver rotates candidates within each scheme and keeps the path and query. A regular HTTP error response is returned immediately. Use `service_urls`, `resolve` or `resolve_all` to integrate another client. `Resolver::from_pairs` accepts explicit configuration for tests. DCP replicas typically share one public address.
 
-To select one endpoint by name, use the [Aspire named endpoint syntax](https://aspire.dev/fundamentals/service-discovery/#named-endpoints). For example, declare `.endpoint("admin", "ADMIN_PORT").endpoint_scheme("admin", "https")` on the `catalog` process and reference `catalog.get_endpoint("admin")` from the consumer. The URI `https://_admin.catalog/health` selects `services__catalog__admin__0`. The resolver never substitutes the default HTTPS endpoint for a missing named endpoint.
+To select one endpoint by name, use the [Aspire named endpoint syntax](https://aspire.dev/fundamentals/service-discovery/#named-endpoints). For example, declare `.endpoint("admin", "ADMIN_PORT").endpoint_scheme("admin", "https")` on the `catalog` process and reference `catalog.get_endpoint("admin")` from the consumer. The URI `https://_admin.catalog/health` selects `CATALOG_ADMIN_URL` or `services__catalog__admin__0`. The resolver never substitutes the default HTTPS endpoint for a missing named endpoint.
 
 ## Use local HTTPS
 

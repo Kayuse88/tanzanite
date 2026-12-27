@@ -41,10 +41,6 @@ pub async fn workspace_root(manifest: &Path) -> Result<PathBuf> {
     Ok(workspace.workspace_root.canonicalize()?)
 }
 
-fn uses_sdk(package: &Package) -> bool {
-    package.depends_on("tanzanite-host") || package.depends_on("tanzanite-apphost")
-}
-
 fn unique_host<'a>(
     mut candidates: impl Iterator<Item = &'a Package>,
 ) -> Result<Option<&'a Package>> {
@@ -58,14 +54,14 @@ fn unique_host<'a>(
 fn host<'a>(workspace: &'a Workspace, manifest: &Path, explicit: bool) -> Result<&'a Package> {
     let selected = workspace.manifest_package(manifest);
     if let Some(package) = selected {
-        if explicit || !manifest.ends_with("host/Cargo.toml") || uses_sdk(package) {
+        if explicit || !manifest.ends_with("host/Cargo.toml") || package.uses_host() {
             return Ok(package);
         }
     }
     // An ordinary binary or directory can also be called "host". Prefer SDK
     // users before falling back to the conventional directory or package name.
     let binaries = workspace.packages.iter().filter(|p| p.has_binary());
-    if let Some(package) = unique_host(binaries.clone().filter(|p| uses_sdk(p)))?.or(selected) {
+    if let Some(package) = unique_host(binaries.clone().filter(|p| p.uses_host()))?.or(selected) {
         return Ok(package);
     }
     unique_host(binaries.filter(|p| matches!(p.name.as_str(), "host" | "apphost")))?

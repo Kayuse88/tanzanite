@@ -6,7 +6,7 @@ Each Host serves its own SvelteKit dashboard on a dynamically assigned loopback 
 cargo run -p hello-http
 ```
 
-Local service runs open the browser by default. Use `tanzanite run --no-open` or `TANZANITE_DASHBOARD_OPEN=0` to suppress the browser. Use `tanzanite run --no-dashboard` to skip the dashboard and its OpenTelemetry receiver. The dashboard is embedded in `tanzanite-host`. Running it requires no Node.js installation.
+Local service runs open the browser by default. Use `tanzanite run --no-open` or `TANZANITE_DASHBOARD_OPEN=0` to suppress the browser. Use `tanzanite run --no-dashboard` to skip the dashboard and its OpenTelemetry receiver. The dashboard is embedded in `tanzanite`. Running it requires no Node.js installation.
 
 Treat the printed URL as a credential. Its fragment contains a separate dashboard token that lets the browser read the session, control individual resources and stop the Host. The page removes the fragment and saves the token in tab-scoped session storage for reloads. To open a fresh tab, use the full URL from the terminal. Each new run gets its own URL.
 
@@ -51,4 +51,4 @@ npm test
 npm run embed
 ```
 
-`npm run build` generates the static client in `build/`. Its HTML includes the JavaScript, styles, fonts and logo. `npm run embed` runs this build, compresses the HTML and writes it alongside third-party notices in [dashboard-dist](../crates/tanzanite-host/dashboard-dist/). Commit both generated files with UI changes. Rebuild and run the Host to test against live resources and telemetry.
+`npm run build` generates the static client in `build/`. Its HTML includes the JavaScript, styles, fonts and logo. `npm run embed` runs this build, compresses the HTML and writes it alongside third-party notices in [dashboard-dist](../crates/tanzanite/dashboard-dist/). Commit both generated files with UI changes. Rebuild and run the Host to test against live resources and telemetry.

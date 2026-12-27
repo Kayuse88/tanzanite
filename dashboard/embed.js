@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 
 // Include only the single-page client and its notices in the Rust package.
-const output = '../crates/tanzanite-host/dashboard-dist';
+const output = '../crates/tanzanite/dashboard-dist';
 const html = readFileSync('build/index.html');
 const licenses = [
   '@fontsource-variable/inter/LICENSE',

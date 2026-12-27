@@ -20,7 +20,7 @@ tanzanite down
 ## Select images and build contexts
 
 ```rust
-let host = tanzanite_host::Host::new();
+let host = tanzanite::Host::new();
 let cache = host.add_container("cache", "redis:7")
     .endpoint("redis", 6379)
     .volume("example-cache", "/data")
@@ -42,7 +42,7 @@ host.add_process("web", "./web")
 
 During local development, `add_dockerfile` uses DCP's native image build. The context is relative to the Host package. A custom Dockerfile is relative to its context. Pass only public values to `build_arg` because image history can expose arguments.
 
-To publish a local process, choose `.publish_image("registry.example.com/team/api:1")` or `.publish_dockerfile("../api")`. The image must supply its own entrypoint and listen on a container interface. The publisher passes declared arguments in order. A dynamic process endpoint receives a deterministic target port starting at 8080. All published ports are bound to dynamically chosen loopback ports on the Docker host. Internal clients use Compose service names and target ports.
+To publish a local process, choose `.publish_image("registry.example.com/team/api:1")` or `.publish_dockerfile("../api")`. The image must supply its own entrypoint and listen on a container interface. The publisher passes declared arguments in order. A dynamic process endpoint receives a deterministic target port starting at 8080. All published ports are bound to dynamically chosen loopback ports on the Docker host. Internal clients use Compose service names and target ports. The [environment variable names](services.md#environment-variables-by-consumer) match local development. For example, `web` receives `API_URL` and `API_HTTP_URL` with the value `http://api:8080`.
 
 The generated Compose project uses a name derived from the Host directory. Build contexts and bind mounts are resolved on the machine running the publisher. Keep them available when running Compose. Exact named volumes retain their engine names, while integration data volumes are scoped to the Compose project.
 

@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tanzanite_host::ResourceEvent;
+use tanzanite::ResourceEvent;
 use tanzanite_testing::{Host, TestApp};
 
 #[tokio::test]
@@ -45,10 +45,10 @@ async fn replicas_commands_and_explicit_start() -> Result<()> {
                 .await;
             if let Ok(response) = response {
                 if response.text().await.is_ok_and(|name| name == ctx.resource) {
-                    return tanzanite_host::HealthReport::healthy();
+                    return tanzanite::HealthReport::healthy();
                 }
             }
-            tanzanite_host::HealthReport::unhealthy("backend does not match instance")
+            tanzanite::HealthReport::unhealthy("backend does not match instance")
         })
         .health_interval(Duration::from_millis(150))
         .health_retry_interval(Duration::from_millis(100))

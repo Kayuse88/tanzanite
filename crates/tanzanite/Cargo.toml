@@ -2,7 +2,7 @@
 name = "tanzanite"
 version.workspace = true
 edition.workspace = true
-description = "Build Tanzanite application models and extend them with new resources"
+description = "Declare, run and observe distributed applications with Tanzanite and Microsoft DCP"
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
@@ -10,29 +10,95 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-http = ["dep:reqwest"]
+default = ["host"]
+host = [
+    "dep:axum", "dep:base64", "dep:flate2", "dep:futures-util", "dep:getrandom",
+    "dep:libc", "dep:opentelemetry-proto", "dep:prost", "dep:rcgen", "dep:reqwest",
+    "reqwest/json", "reqwest/stream", "dep:serde_json", "dep:serde_yaml", "dep:sha2",
+    "dep:tempfile", "dep:time", "dep:tokio", "tokio/full", "dep:tokio-util",
+    "dep:tonic", "dep:uuid", "dep:zip",
+]
 cargo = ["dep:serde_json", "dep:sha2", "dep:tokio"]
+http = ["dep:reqwest"]
+rust = ["host", "cargo"]
+javascript = ["host"]
+python = ["host"]
+pnpm = ["javascript"]
+bun = ["javascript"]
+yarn = ["javascript"]
+turbo = ["javascript"]
+redis = ["host"]
+postgres = ["host"]
+mysql = ["host"]
+databases = ["redis", "postgres", "mysql"]
+frontend = ["javascript", "pnpm", "bun", "yarn", "turbo"]
+full = ["rust", "python", "frontend", "databases", "http"]
 
 [dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
-percent-encoding = "2"
-url = "2"
 anyhow = "1"
+axum = { version = "0.8", features = ["http2"], optional = true }
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
+futures-util = { version = "0.3", optional = true }
+getrandom = { version = "0.4", optional = true }
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "with-serde", "logs", "metrics", "trace"], optional = true }
+percent-encoding = "2"
+prost = { version = "0.14", optional = true }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
+serde_yaml = { version = "0.9", optional = true }
 sha2 = { version = "0.10", optional = true }
+tempfile = { version = "3", optional = true }
+time = { version = "0.3", optional = true }
 tokio = { version = "1", features = ["io-util", "process"], optional = true }
+tokio-util = { version = "0.7", features = ["io", "rt"], optional = true }
+tonic = { version = "0.14", features = ["gzip"], optional = true }
+url = "2"
+uuid = { version = "1", features = ["v4"], optional = true }
+zip = { version = "4", default-features = false, features = ["deflate-flate2"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [[test]]
 name = "build"
 required-features = ["cargo"]
 
-[dev-dependencies]
-tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
+[[test]]
+name = "container_discovery"
+required-features = ["host"]
 
-[package.metadata.docs.rs]
-all-features = true
+[[test]]
+name = "container_options"
+required-features = ["host"]
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+[[test]]
+name = "discovery"
+required-features = ["host"]
+
+[[test]]
+name = "environment"
+required-features = ["host"]
+
+[[test]]
+name = "health_dependencies"
+required-features = ["host"]
+
+[[test]]
+name = "publish"
+required-features = ["redis", "postgres", "mysql"]
+
+[[test]]
+name = "startup_tasks"
+required-features = ["host"]

@@ -106,14 +106,13 @@ fn runs_default_host_from_cargo_artifacts_and_returns_its_status() {
     for name in ["host", "apphost"] {
         let dir = workspace(&[name, "sdk", "integration"]);
         let root = dir.path();
-        let sdk = format!("tanzanite-{name}");
-        let dependency = format!("[dependencies]\n{sdk}={{path='../sdk'}}");
-        write_package(root, "sdk", &sdk, "", "lib.rs", "");
+        let dependency = "[dependencies]\ntanzanite={path='../sdk'}";
+        write_package(root, "sdk", "tanzanite", "", "lib.rs", "");
         write_package(
             root,
             "integration",
-            "tanzanite-rust",
-            &dependency,
+            "custom-integration",
+            dependency,
             "lib.rs",
             "",
         );
@@ -149,16 +148,30 @@ fn main() {
 }
 
 #[test]
-fn prefers_sdk_dependency_over_an_unrelated_host_binary_unless_explicit() {
+fn prefers_host_features_over_a_cargo_only_binary_unless_explicit() {
     let dir = workspace(&["launcher", "host", "sdk"]);
     let root = dir.path();
-    write_package(root, "sdk", "tanzanite-host", "", "lib.rs", "");
-    write_package(root, "host", "host", "", "main.rs", "fn main() {}");
+    write_package(
+        root,
+        "sdk",
+        "tanzanite",
+        "[features]\ncargo=[]\nrust=[]",
+        "lib.rs",
+        "",
+    );
+    write_package(
+        root,
+        "host",
+        "host",
+        "[dependencies]\ntanzanite={path='../sdk',default-features=false,features=['cargo']}",
+        "main.rs",
+        "fn main() {}",
+    );
     write_package(
         root,
         "launcher",
         "launcher",
-        "[dependencies]\ntanzanite-host={path='../sdk'}",
+        "[dependencies]\ntanzanite={path='../sdk',default-features=false,features=['rust']}",
         "main.rs",
         "fn main() { std::process::exit(23); }",
     );

@@ -41,7 +41,7 @@ enum Action {
         #[command(flatten)]
         options: scaffold::Options,
     },
-    /// Add a Tanzanite integration crate to the Host manifest
+    /// Enable a Tanzanite feature or add the testing dev-dependency
     Add {
         integration: String,
         #[arg(long)]
