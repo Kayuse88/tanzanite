@@ -77,6 +77,55 @@ fn templates_enable_testing_only_for_dev_builds() -> Result<()> {
 }
 
 #[test]
+fn add_accepts_only_individual_integrations() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    assert!(cli(tmp.path())
+        .args(["new", "demo", "--template", "minimal"])
+        .output()?
+        .status
+        .success());
+    let root = tmp.path().join("demo");
+    let manifest = root.join("host/Cargo.toml");
+    let original = fs::read_to_string(&manifest)?;
+    let integrations = [
+        "javascript",
+        "pnpm",
+        "bun",
+        "yarn",
+        "turbo",
+        "redis",
+        "postgres",
+        "mysql",
+    ];
+    for group in ["frontend", "databases", "full", "tanzanite-frontend"] {
+        let output = cli(&root).args(["add", group]).output()?;
+        assert!(!output.status.success(), "unexpectedly accepted {group}");
+        let error = String::from_utf8(output.stderr)?;
+        for integration in integrations {
+            assert!(
+                error.contains(integration),
+                "missing {integration} in {error}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&manifest)?, original);
+    }
+    for integration in integrations {
+        fs::write(&manifest, &original)?;
+        assert!(cli(&root)
+            .args(["add", integration])
+            .output()?
+            .status
+            .success());
+        let doc = fs::read_to_string(&manifest)?.parse::<DocumentMut>()?;
+        assert_eq!(
+            features(&doc["dependencies"]["tanzanite"]),
+            ["host", integration]
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn add_preserves_local_sdk_paths_and_features() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))

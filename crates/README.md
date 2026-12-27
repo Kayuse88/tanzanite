@@ -128,7 +128,7 @@ Use the Resources page or `tanzanite ps` to see health separately from process s
 
 ## Choose an integration
 
-The `tanzanite` crate includes the Host and all built-in integrations. Enable the Cargo features you need on the Host. For example, run `tanzanite add redis` in your project or edit the Host manifest.
+The default `host` feature includes the runtime. Each integration has its own Cargo feature. For PostgreSQL alone, run `tanzanite add postgres` or set `features = ["postgres"]` on the Host's `tanzanite` dependency. This example uses Redis and PostgreSQL with a Rust API.
 
 ```toml
 [dependencies]
@@ -149,16 +149,20 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | --- | --- |
 | `host` (default) | Processes, containers, both runtimes, dashboard, telemetry and Compose |
 | `rust` | Binaries built from Cargo projects |
-| `javascript` | Node.js files and package scripts |
+| `javascript` | Node.js files and scripts via `node --run` |
 | `python` | Python files and modules |
-| `bun`, `pnpm`, `yarn` | Package scripts and workspace commands |
+| `bun` | Bun scripts and workspace commands |
+| `pnpm` | pnpm scripts and workspace commands |
+| `yarn` | Yarn scripts and workspace commands |
 | `turbo` | Turborepo builds and development servers |
 | `redis` | `add_redis` with authentication and readiness |
-| `postgres`, `mysql` | `add_postgres` and `add_mysql` with logical databases |
-| `frontend` | JavaScript, Bun, pnpm, Yarn and Turbo |
-| `databases` | Redis, PostgreSQL and MySQL |
-| `full` | All integrations and the optional Rust HTTP client |
-| `testing` | `tanzanite::testing::TestApp` for isolated integration tests. Enables `host` and is separate from `full`. |
+| `postgres` | `add_postgres` with PostgreSQL logical databases |
+| `mysql` | `add_mysql` with MySQL logical databases |
+| `cargo` | Cargo project build helpers used by `rust` |
+| `http` | Rust HTTP client for service discovery |
+| `testing` | `tanzanite::testing::TestApp` for isolated integration tests. Enables `host`. |
+
+When upgrading, replace `frontend`, `databases` or `full` with the features your project uses. For example, a Host that runs pnpm and Turborepo needs `features = ["pnpm", "turbo"]`. Add `javascript` explicitly if you also call `add_node_app` or `add_javascript_app`.
 
 Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing` to enable the `testing` feature on `tanzanite` under `[dev-dependencies]`. See [in-process integration tests](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#write-integration-tests) for setup and migration.
 

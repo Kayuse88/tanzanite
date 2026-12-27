@@ -34,8 +34,23 @@ jobs:
         run: |
           cargo check --locked -p tanzanite --no-default-features
           cargo check --locked -p tanzanite-cli
-          for feature in host http testing rust javascript python bun pnpm yarn turbo redis postgres mysql; do
+          for feature in host http testing rust javascript python bun pnpm yarn turbo; do
             cargo check --locked -p tanzanite --no-default-features --features "$feature"
+          done
+      - name: Verify that each tool and data service enables only itself and host
+        run: |
+          for feature in javascript bun pnpm yarn turbo redis postgres mysql; do
+            enabled=$(cargo tree --locked -p tanzanite --no-default-features --features "$feature" \
+              --depth 0 --edges normal --format '{f}')
+            if [[ "$enabled" != "host,$feature" && "$enabled" != "$feature,host" ]]; then
+              echo "Unexpected features for $feature ($enabled)"
+              exit 1
+            fi
+          done
+      - name: Test each data service independently
+        run: |
+          for feature in redis postgres mysql; do
+            cargo test --locked -p tanzanite --no-default-features --features "$feature" --test publish
           done
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked

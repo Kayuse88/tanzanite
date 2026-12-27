@@ -1,8 +1,9 @@
 use anyhow::Result;
 use serde_json::Value;
 use std::fs;
-use tanzanite::{expr, Host};
+use tanzanite::Host;
 
+#[cfg(all(feature = "postgres", feature = "redis"))]
 #[test]
 fn compose_exports_symbolic_inputs_and_database_dependencies() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -32,7 +33,7 @@ fn compose_exports_symbolic_inputs_and_database_dependencies() -> Result<()> {
         .wait(cache)
         .reference_as(archive, "archive")
         .wait_completion(migrate)
-        .env("MESSAGE", expr!("$notExpanded:", secret));
+        .env("MESSAGE", tanzanite::expr!("$notExpanded:", secret));
     host.add_container("web", "example/web:1")
         .reference(api)
         .wait_start(api)
@@ -125,6 +126,35 @@ fn file_context_and_literal_arguments_are_preserved() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "mysql")]
+#[test]
+fn mysql_publishes_initialization_and_a_database_url() -> Result<()> {
+    let host = Host::new();
+    let mysql = host.add_mysql("sql");
+    mysql.add_database("orders");
+    let archive = mysql.add_database("archive");
+    host.add_container("worker", "worker").reference(archive);
+
+    let dir = tempfile::tempdir()?;
+    let path = host.build()?.publish(dir.path())?;
+    let doc: Value = serde_yaml::from_str(&fs::read_to_string(path)?)?;
+    assert_eq!(
+        doc["services"]["sql"]["environment"]["MYSQL_DATABASE"],
+        "orders"
+    );
+    assert!(doc["configs"]["sql-init"]["content"]
+        .as_str()
+        .unwrap()
+        .contains("CREATE DATABASE IF NOT EXISTS `archive`"));
+    let url = doc["services"]["worker"]["environment"]["DATABASE_URL"]
+        .as_str()
+        .unwrap();
+    assert!(url.starts_with("mysql://root:"));
+    assert!(url.ends_with("@sql:3306/archive"));
+    Ok(())
+}
+
+#[cfg(all(feature = "postgres", feature = "mysql"))]
 #[test]
 fn database_references_use_the_owner_for_dependencies_and_aliases_for_clients() -> Result<()> {
     let host = Host::new();
@@ -153,15 +183,9 @@ fn database_references_use_the_owner_for_dependencies_and_aliases_for_clients() 
     Ok(())
 }
 
+#[cfg(feature = "redis")]
 #[test]
-fn invalid_store_options_fail_before_publication_or_startup() {
-    let host = Host::new();
-    host.add_postgres_password("pg", host.add_parameter("public"));
-    assert!(host
-        .validate()
-        .unwrap_err()
-        .to_string()
-        .contains("non-optional secret"));
+fn redis_rejects_optional_passwords_and_multiple_writers() {
     let host = Host::new();
     host.add_redis_password("cache", host.add_secret("private").optional());
     assert!(host
@@ -176,7 +200,18 @@ fn invalid_store_options_fail_before_publication_or_startup() {
         .unwrap_err()
         .to_string()
         .contains("single writer"));
+}
 
+#[cfg(feature = "postgres")]
+#[test]
+fn postgres_rejects_invalid_credentials_and_database_options() {
+    let host = Host::new();
+    host.add_postgres_password("pg", host.add_parameter("public"));
+    assert!(host
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("non-optional secret"));
     for name in [
         "",
         "x'y",
@@ -217,6 +252,7 @@ fn invalid_store_options_fail_before_publication_or_startup() {
         .contains("duplicate mount"));
 }
 
+#[cfg(feature = "redis")]
 #[test]
 fn compose_rejects_colliding_uri_companion_keys_before_writing() -> Result<()> {
     let host = Host::new();
@@ -230,6 +266,7 @@ fn compose_rejects_colliding_uri_companion_keys_before_writing() -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(feature = "redis", feature = "postgres", feature = "mysql"))]
 #[test]
 fn exact_bindings_and_dotnet_keys_use_the_same_compose_addresses() -> Result<()> {
     let host = Host::new();

@@ -24,16 +24,13 @@ testing = ["host"]
 rust = ["host", "cargo"]
 javascript = ["host"]
 python = ["host"]
-pnpm = ["javascript"]
-bun = ["javascript"]
-yarn = ["javascript"]
-turbo = ["javascript"]
+pnpm = ["host"]
+bun = ["host"]
+yarn = ["host"]
+turbo = ["host"]
 redis = ["host"]
 postgres = ["host"]
 mysql = ["host"]
-databases = ["redis", "postgres", "mysql"]
-frontend = ["javascript", "pnpm", "bun", "yarn", "turbo"]
-full = ["rust", "python", "frontend", "databases", "http"]
 
 [dependencies]
 anyhow = "1"
@@ -87,7 +84,7 @@ required-features = ["host"]
 
 [[test]]
 name = "containers"
-required-features = ["testing", "redis", "postgres", "mysql"]
+required-features = ["testing"]
 
 [[test]]
 name = "discovery"
@@ -103,7 +100,7 @@ required-features = ["host"]
 
 [[test]]
 name = "publish"
-required-features = ["redis", "postgres", "mysql"]
+required-features = ["host"]
 
 [[test]]
 name = "session"

@@ -13,13 +13,28 @@ The Host uses Microsoft DCP by default. Run `tanzanite doctor --runtime rust` an
 
 The default `http` template creates a standalone `host/` and a Rust `web/` service with a Dockerfile. Other options are `--template redis` for an authenticated Redis server with persistent data and `--template minimal` for a single startup task. Use `tanzanite init` in an existing Cargo binary package to register that application without changing its source or manifest. An existing `host/` directory is left alone.
 
-`tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use [`tanzanite add testing`](#write-integration-tests) to enable the testing feature in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
+Run `tanzanite add` once for each [integration](../crates/README.md#choose-an-integration). For example, `tanzanite add pnpm` and `tanzanite add turbo` enable the two features used by the [monorepo example](../examples/monorepo). Add `javascript` separately for Node.js apps. Use [`tanzanite add testing`](#write-integration-tests) to enable the testing feature in `[dev-dependencies]`.
+
+Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
 
 To set breakpoints in the Host or its web service, follow [Debug in Zed or VS Code](debugging.md). Use `tanzanite dap setup zed --resource web` or `tanzanite dap setup vscode --resource web` in the storefront directory.
 
 ## Connect to data services
 
-This example uses the `rust` and `databases` features of `tanzanite`.
+Enable only the integrations your Host uses. Each command adds one feature to the Host manifest.
+
+| Service | CLI command | Cargo feature | Host method |
+| --- | --- | --- | --- |
+| Redis | `tanzanite add redis` | `redis` | `add_redis` |
+| PostgreSQL | `tanzanite add postgres` | `postgres` | `add_postgres` |
+| MySQL | `tanzanite add mysql` | `mysql` | `add_mysql` |
+
+The following Host uses all three services and a Rust API.
+
+```toml
+[dependencies]
+tanzanite = { version = "0.5", features = ["rust", "redis", "postgres", "mysql"] }
+```
 
 ```rust
 use tanzanite::Host;

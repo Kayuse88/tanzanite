@@ -201,7 +201,12 @@ app.run().await
 
 ### Built-in data services
 
-Enable `rust`, `redis` and `postgres` on the Host’s `tanzanite` dependency for this example. See the [feature list](crates/README.md#choose-an-integration) for all integrations.
+Choose each data service independently. This example uses Redis and PostgreSQL with a Rust API. For MySQL, enable `mysql` and call `host.add_mysql("sql")`. See the [feature list](crates/README.md#choose-an-integration) for all integrations.
+
+```toml
+[dependencies]
+tanzanite = { version = "0.5", features = ["rust", "redis", "postgres"] }
+```
 
 ```rust
 use tanzanite::Host;
@@ -439,7 +444,9 @@ Checks run in parallel with a two-second timeout per check. Customize the policy
 
 ### JavaScript apps
 
-Enable the `javascript` feature to run a Node.js file directly or run a script from a project's `package.json`. Project paths are relative to the Host working directory. Both methods support `.http_endpoint()`, `.https_endpoint()`, `.env()`, `.arg()`, and `.wait_tcp()`.
+Enable the `javascript` feature to run a Node.js file directly or run a script from a project's `package.json`. The `bun`, `pnpm`, `yarn` and `turbo` features are independent of `javascript` and of each other.
+
+Project paths are relative to the Host working directory. Both methods support `.http_endpoint()`, `.https_endpoint()`, `.env()`, `.arg()`, and `.wait_tcp()`.
 
 ```rust
 host.add_node_app("api", "../api", "server.mjs")?
@@ -661,11 +668,14 @@ cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard -- --ignored
 ```
 
-The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Pre-pull `redis:7`, `postgres:17`, `mysql:8.4` and `caddy:2-alpine` before running the container suite.
+The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17` or `mysql:8.4`). The separate HTTPS test uses `caddy:2-alpine`.
 
 ```sh
 cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
-cargo test --locked -p tanzanite --features testing,databases --test containers -- --ignored
+cargo test --locked -p tanzanite --features testing,redis --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing,postgres --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing,mysql --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing --test containers -- --ignored non_root_https
 cargo test --locked -p tanzanite --all-features --lib all_grpc_services -- --ignored
 ```
 

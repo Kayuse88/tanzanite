@@ -251,7 +251,15 @@ impl<K> From<&Resource<'_, K>> for ServiceReference {
 }
 
 impl Resource<'_, Process> {
-    #[cfg(any(feature = "rust", feature = "javascript", feature = "python"))]
+    #[cfg(any(
+        feature = "rust",
+        feature = "javascript",
+        feature = "python",
+        feature = "pnpm",
+        feature = "bun",
+        feature = "yarn",
+        feature = "turbo"
+    ))]
     pub(crate) fn debug_language(self, language: &'static str) -> Self {
         let mut draft = self.builder.draft();
         let name = draft.model.resources[self.id.0].name.clone();

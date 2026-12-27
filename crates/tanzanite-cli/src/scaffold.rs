@@ -24,9 +24,6 @@ const INTEGRATIONS: &[&str] = &[
     "redis",
     "postgres",
     "mysql",
-    "databases",
-    "frontend",
-    "full",
     "testing",
 ];
 
@@ -223,7 +220,7 @@ pub async fn add(
         .unwrap_or(integration);
     if !INTEGRATIONS.contains(&id) {
         bail!(
-            "unknown integration '{id}', choose from {}",
+            "unknown integration '{id}', choose one of {}",
             INTEGRATIONS.join(", ")
         );
     }
