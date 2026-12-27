@@ -65,13 +65,13 @@ jobs:
             --test environment --test startup_tasks --test discovery --test health_dependencies \
             --test session --test agent -- --ignored --skip http_worker --skip tls_worker --test-threads=1
 
-  editors:
+  extensions:
     name: VS Code and Zed debuggers
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: editors
+        working-directory: extensions
     steps:
       - *checkout
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

@@ -132,7 +132,7 @@ async def wait_for_web(cli, env, sessions):
 
 def profiles(cli, editor, backend):
     if not cli:
-        extension = ROOT / "editors"
+        extension = ROOT / "extensions"
         command = ["node", str(extension / "adapter.cjs")]
         if editor == "vscode":
             configs = json.loads((extension / "examples/launch.json").read_text())["configurations"]

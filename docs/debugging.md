@@ -1,6 +1,6 @@
 # Debug a Host or service in Zed and VS Code
 
-The [Tanzanite extensions](../editors/README.md) can launch a Rust Host from source or attach to a running Host, native service or replica. Both editors run the same [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview) adapter over standard input and output. The adapter builds with Cargo, asks the Host for live targets and delegates breakpoints, stepping and variable inspection to [LLVM's lldb-dap](https://lldb.llvm.org/use/lldbdap.html).
+The [Tanzanite extensions](../extensions/README.md) can launch a Rust Host from source or attach to a running Host, native service or replica. Both editors run the same [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview) adapter over standard input and output. The adapter builds with Cargo, asks the Host for live targets and delegates breakpoints, stepping and variable inspection to [LLVM's lldb-dap](https://lldb.llvm.org/use/lldbdap.html).
 
 ## Install the extensions from this checkout
 
@@ -8,8 +8,8 @@ Install Rust, Cargo and LLVM's `lldb-dap`. Check `lldb-dap --version` or, on mac
 
 | Editor | Install | Hello HTTP profiles for the repository root |
 | --- | --- | --- |
-| VS Code | In `editors/`, run `npx --yes @vscode/vsce@3 package --no-dependencies` and choose **Extensions → Install from VSIX…**. | Merge [launch.json](../editors/examples/launch.json) into `.vscode/launch.json`. |
-| Zed | Run **zed: install dev extension** and choose [editors/](../editors/). Zed builds the extension using Rust's `wasm32-wasip2` target. | Merge [debug.json](../editors/examples/debug.json) into `.zed/debug.json`. |
+| VS Code | In `extensions/`, run `npx --yes @vscode/vsce@3 package --no-dependencies` and choose **Extensions → Install from VSIX…**. | Merge [launch.json](../extensions/examples/launch.json) into `.vscode/launch.json`. |
+| Zed | Run **zed: install dev extension** and choose [extensions/](../extensions/). Zed builds the extension using Rust's `wasm32-wasip2` target. | Merge [debug.json](../extensions/examples/debug.json) into `.zed/debug.json`. |
 
 VS Code uses its bundled Node runtime. Zed uses its managed Node runtime or `node` on PATH. No global adapter override, Tanzanite CLI or separate LLDB editor plug-in is required. If you previously ran `tanzanite dap setup zed`, you can remove the CLI's `dap.CodeLLDB` override from `.zed/settings.json` once you migrate your profiles.
 
@@ -82,20 +82,20 @@ The VS Code CLI profile requires the [LLVM LLDB DAP extension](https://marketpla
 From the repository root, exercise the extension profiles with real LLDB. The smoke test checks breakpoints, stack frames and locals in the Host and service, then verifies detach and shutdown. Use `--runtime microsoft` to check Microsoft DCP.
 
 ```sh
-node --test editors/test/adapter.test.cjs
-cargo test --locked --manifest-path editors/Cargo.toml
-cargo build --locked --manifest-path editors/Cargo.toml --release --target wasm32-wasip2
+node --test extensions/test/adapter.test.cjs
+cargo test --locked --manifest-path extensions/Cargo.toml
+cargo build --locked --manifest-path extensions/Cargo.toml --release --target wasm32-wasip2
 python3 scripts/check_dap.py --extension --editor zed --attach
 python3 scripts/check_dap.py --extension --editor vscode --attach
 ```
 
-The [VS Code integration test](../editors/test/extension.test.cjs) runs inside a separate editor profile. On macOS or Linux, run it with the VS Code `code` command.
+The [VS Code integration test](../extensions/test/extension.test.cjs) runs inside a separate editor profile. On macOS or Linux, run it with the VS Code `code` command.
 
 ```sh
 profile=$(mktemp -d)
 TANZANITE_RUNTIME_DIR="$profile/run" code --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
-  --disable-extensions --extensionDevelopmentPath="$PWD/editors" \
-  --extensionTestsPath="$PWD/editors/test/extension.test.cjs" "$PWD/examples/hello-http"
+  --disable-extensions --extensionDevelopmentPath="$PWD/extensions" \
+  --extensionTestsPath="$PWD/extensions/test/extension.test.cjs" "$PWD/examples/hello-http"
 ```
 
 For the CLI path, run `cargo build --locked -p tanzanite-cli` and omit `--extension` from the Python commands.
