@@ -104,6 +104,17 @@ The Host keeps the published endpoint addresses and leaves other resources runni
 
 Starting or restarting a container may recreate it. Use a [named volume or bind mount](#container-storage-and-lifetime) for files that must survive replacement.
 
+## Debug in Zed or VS Code
+
+Use [LLDB DAP](https://lldb.llvm.org/use/lldbdap.html) to launch the Rust Host or attach to a running native service by name. From a project created with `tanzanite new`, run the command for your editor.
+
+```sh
+tanzanite dap setup zed --resource web --runtime rust
+tanzanite dap setup vscode --resource web --runtime rust
+```
+
+Choose **Tanzanite: Launch Host** to debug startup or **Tanzanite: Attach to web** once the service is running. Add `--print` to review the settings or merge them into existing files. See the [debugging guide](docs/debugging.md) for prerequisites, the Hello HTTP walkthrough, replicas and troubleshooting.
+
 ## Local dashboard
 
 The Host serves a [local dashboard](dashboard/README.md) on a dynamically assigned loopback port. Local service runs open a browser automatically. CI, SSH, Linux sessions without a display and runs containing only startup tasks skip the browser by default. The full **Dashboard** URL printed at startup includes a token for inspecting the session, controlling resources and stopping the Host. Keep it private. The dashboard shuts down with the Host.
@@ -513,7 +524,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 | Path | Purpose |
 | --- | --- |
 | `crates/tanzanite` | Host, application model, Rust runtime, Microsoft DCP adapter, telemetry, embedded dashboard, Compose, [integration tests](docs/services.md#write-integration-tests) and optional [integrations](crates/README.md#choose-an-integration) |
-| `crates/tanzanite-cli` | Project creation, diagnostics, resource control, Compose publication and deployment |
+| `crates/tanzanite-cli` | Project creation, diagnostics, debugging, resource control, Compose publication and deployment |
 | [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
 | [`examples/hello-http`](examples/hello-http/README.md) | Run an HTTP server without Docker and inspect its assigned address and request logs |
 | [`examples/hello-javascript`](examples/hello-javascript/README.md) | Run a server using Node.js's built-in HTTP module through a package script |

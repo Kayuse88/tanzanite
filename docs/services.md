@@ -15,6 +15,8 @@ The default `http` template creates a standalone `host/` and a Rust `web/` servi
 
 `tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use [`tanzanite add testing`](#write-integration-tests) to enable the testing feature in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
 
+To set breakpoints in the Host or its web service, follow [Debug in Zed or VS Code](debugging.md). Use `tanzanite dap setup zed --resource web` or `tanzanite dap setup vscode --resource web` in the storefront directory.
+
 ## Connect to data services
 
 This example uses the `rust` and `databases` features of `tanzanite`.

@@ -13,6 +13,8 @@ The Host includes a Rust runtime and a Microsoft Developer Control Plane (DCP) a
 
 The default Microsoft runtime uses DCP **0.27.3**. To use an installed copy, set `TANZANITE_DCP_PATH` or put `dcp` on your `PATH`. On supported platforms, the Host can download the pinned package from NuGet, verify it and cache it for offline use. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. The [platform packages](https://github.com/Kayuse88/tanzanite#build-a-release-package) include DCP and its helpers.
 
+To debug a Rust Host or a native service, see [Debug in Zed or VS Code](https://github.com/Kayuse88/tanzanite/blob/main/docs/debugging.md). The CLI resolves the Host or a named resource and passes the session to LLDB over standard input and output.
+
 ## Run your first Host
 
 With stable Rust installed, create a new project.

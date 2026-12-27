@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use reqwest::{redirect::Policy, Client, Response, Url};
 use tanzanite::{sessions_dir, ResourceStatus, SessionDescriptor};
 use tokio::io::AsyncWriteExt;
@@ -160,6 +160,13 @@ fn resource_table(resources: &[ResourceStatus]) -> String {
 }
 
 impl ActiveSession {
+    pub fn debug_pid(&self, resource: Option<&str>) -> Result<u32> {
+        match resource {
+            None => Ok(self.descriptor.pid),
+            Some(name) => resource_pid(&self.snapshot, name),
+        }
+    }
+
     pub fn print_json(&self) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&self.snapshot)?);
         Ok(())
@@ -224,9 +231,74 @@ impl ActiveSession {
     }
 }
 
+fn resource_pid(snapshot: &serde_json::Value, name: &str) -> Result<u32> {
+    for row in snapshot.as_array().context("invalid Host resource list")? {
+        let group = row["name"] == name;
+        let replica = row["replicas"].get(name);
+        if !group && replica.is_none() {
+            continue;
+        }
+        ensure!(
+            row["kind"] == "process",
+            "'{name}' is not a local service process"
+        );
+        if let Some(state @ ("Stopping" | "Restarting" | "Starting")) = row["state"].as_str() {
+            bail!("'{name}' is {state}, wait for the process to be running");
+        }
+        if group {
+            if let Some(replicas) = row["replicas"].as_object().filter(|r| !r.is_empty()) {
+                bail!(
+                    "'{name}' has multiple replicas, choose one of: {}",
+                    replicas.keys().cloned().collect::<Vec<_>>().join(", ")
+                );
+            }
+        }
+        let state = replica
+            .unwrap_or(&row["state"])
+            .as_str()
+            .unwrap_or("unknown");
+        ensure!(
+            state == "Running",
+            "'{name}' is {state}, expected a running process"
+        );
+        let pid = if group {
+            &row["pid"]
+        } else {
+            &row["replica_pids"][name]
+        };
+        return pid
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|pid| *pid > 0)
+            .with_context(|| {
+                format!("no live PID for '{name}', check tanzanite ps --json and the Host version")
+            });
+    }
+    bail!("unknown resource '{name}', check tanzanite ps --json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_targets_must_be_live_and_unambiguous() {
+        let rows = serde_json::json!([
+            {"name":"api","kind":"process","state":"Running","pid":15},
+            {"name":"worker","kind":"process","replicas":{"worker-1":"Running","worker-2":"Stopped"},"replica_pids":{"worker-1":16,"worker-2":20}},
+            {"name":"db","kind":"container","state":"Running","pid":17},
+            {"name":"old","kind":"process","state":"Stopped","pid":18},
+            {"name":"missing","kind":"process","state":"Running","pid":0},
+            {"name":"busy","kind":"process","state":"Restarting","replicas":{"busy-1":"Running"},"replica_pids":{"busy-1":19}}
+        ]);
+        assert_eq!(resource_pid(&rows, "api").unwrap(), 15);
+        assert_eq!(resource_pid(&rows, "worker-1").unwrap(), 16);
+        for name in [
+            "worker", "worker-2", "old", "db", "missing", "absent", "busy-1",
+        ] {
+            assert!(resource_pid(&rows, name).is_err(), "{name}");
+        }
+    }
 
     #[test]
     fn ps_appends_health_only_when_reported_and_preserves_existing_columns() {

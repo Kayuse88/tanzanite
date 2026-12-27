@@ -1,4 +1,5 @@
 mod bundle;
+mod dap;
 mod project;
 mod scaffold;
 mod session;
@@ -85,6 +86,8 @@ enum Action {
     },
     /// Build the Host package and start a local session
     Run(RunOptions),
+    /// Debug a Host or a running native resource over DAP on stdin/stdout
+    Dap(dap::Options),
     /// Show resource state, process IDs and allocated endpoints
     Ps {
         /// Print machine-readable resource details, commands and replica states
@@ -182,6 +185,7 @@ async fn execute(cli: Cli) -> Result<i32> {
     let manifest = cli.manifest_path.as_deref();
     match cli.command {
         Action::Run(options) => run(manifest, options).await,
+        Action::Dap(options) => dap::run(manifest, options).await,
         Action::Ps { run, json } => {
             let session = current_session(manifest, run.as_deref()).await?;
             if json {

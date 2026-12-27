@@ -127,6 +127,12 @@ impl Controls {
         if let Some(service) = services.get(&spec.name) {
             view.generation = service.generation;
             view.actions = service.project(&mut view.status);
+            if matches!(
+                service.busy,
+                Some(Action::Start | Action::Stop | Action::Restart)
+            ) {
+                view.replica_pids.clear();
+            }
             if service.busy.is_none() && view.status.state.eq_ignore_ascii_case("running") {
                 view.commands = spec.commands.iter().map(|c| c.name.clone()).collect();
             }

@@ -81,6 +81,8 @@ pub(crate) struct ResourceView {
     interactive: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     replicas: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    replica_pids: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lifetime: Option<ContainerLifetime>,
     dependencies: BTreeSet<String>,
@@ -107,19 +109,24 @@ impl ResourceView {
                 None,
             ),
         };
+        let mut replicas = BTreeMap::new();
+        let mut replica_pids = BTreeMap::new();
+        if spec.replicas > 1 {
+            // Keep each PID paired with the state from the same observation.
+            // Only process IDs on the Host are valid debugger targets.
+            for instance in observed.instances(spec)? {
+                if let ("process", Some(pid)) = (instance.kind.as_str(), instance.pid) {
+                    replica_pids.insert(instance.name.clone(), pid);
+                }
+                replicas.insert(instance.name, instance.state);
+            }
+        }
         Ok(Self {
             status: observed.status(spec)?,
             commands: Vec::new(),
             interactive: spec.interactive,
-            replicas: if spec.replicas > 1 {
-                observed
-                    .instances(spec)?
-                    .into_iter()
-                    .map(|s| (s.name, s.state))
-                    .collect()
-            } else {
-                BTreeMap::new()
-            },
+            replicas,
+            replica_pids,
             command,
             lifetime,
             actions: &[],
@@ -388,6 +395,42 @@ mod tests {
         };
         assert_eq!(deps(1), BTreeSet::from(["db".into()]));
         assert_eq!(deps(2), BTreeSet::from(["db".into(), "migrate".into()]));
+    }
+
+    #[test]
+    fn only_running_process_replicas_expose_debugger_pids() {
+        let host = Host::new();
+        host.add_process("api", "server").replicas(3);
+        host.add_container("cache", "redis:7").replicas(2);
+        let observed = Observation::default();
+        let model = host.model();
+        let api = &model.resources[0];
+        let cache = &model.resources[1];
+        for (spec, name, state, pid) in [
+            (api, "api-1", "Running", 123),
+            (api, "api-2", "Exited", 124),
+            (api, "api-3", "Running", 0),
+            (cache, "cache-1", "Running", 125),
+        ] {
+            observed.update_local(
+                kind(spec),
+                name,
+                Some(json!({"metadata": {"name": name}, "status": {"state": state, "pid": pid}})),
+                &[],
+            );
+        }
+        let view =
+            |spec| serde_json::to_value(ResourceView::new(spec, &observed).unwrap()).unwrap();
+        let snapshot = view(api);
+        assert!(snapshot["pid"].is_null());
+        assert_eq!(snapshot["replica_pids"], json!({"api-1": 123}));
+        assert_eq!(
+            snapshot["replicas"],
+            json!({"api-1": "Running", "api-2": "Exited", "api-3": "Running"})
+        );
+        assert!(view(cache).get("replica_pids").is_none());
+        observed.update_local(kind(api), "api-1", None, &[]);
+        assert!(view(api).get("replica_pids").is_none());
     }
 
     #[test]
