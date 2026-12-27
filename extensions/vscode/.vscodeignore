@@ -1,6 +1,5 @@
 **
 !package.json
-!extension.cjs
-!adapter.cjs
+!dist/*.js
 !README.md
 !LICENSE

@@ -58,6 +58,5 @@ __pycache__/
 node_modules/
 .turbo/
 
-# Local editor extension builds
-/extensions/extension.wasm
-/extensions/*.vsix
+# Local Zed dev extension
+/extensions/zed/extension.wasm

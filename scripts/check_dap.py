@@ -132,12 +132,23 @@ async def wait_for_web(cli, env, sessions):
 
 def profiles(cli, editor, backend):
     if not cli:
-        extension = ROOT / "extensions"
-        command = ["node", str(extension / "adapter.cjs")]
+        extension = ROOT / "extensions" / editor
         if editor == "vscode":
+            adapter = extension / "dist/adapter.js"
+            if not adapter.is_file():
+                raise RuntimeError("Run npm ci and npm run build in extensions/vscode first")
+            command = ["node", str(adapter)]
             configs = json.loads((extension / "examples/launch.json").read_text())["configurations"]
         else:
-            command.append(str(ROOT))
+            output = subprocess.check_output([
+                "cargo", "build", "--locked", "--profile=bundled", "--message-format=json-render-diagnostics",
+                "--manifest-path", str(extension / "adapter/Cargo.toml"),
+            ], cwd=ROOT, text=True)
+            adapter = next((msg["executable"] for msg in map(json.loads, output.splitlines())
+                            if msg.get("executable") and msg["target"]["name"] == "tanzanite-zed-adapter"), None)
+            if not adapter:
+                raise RuntimeError("Cargo did not report the Zed adapter executable")
+            command = [adapter]
             configs = json.loads((extension / "examples/debug.json").read_text())
         configs[0]["runtime"] = backend
         return command, configs

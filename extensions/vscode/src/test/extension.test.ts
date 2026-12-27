@@ -1,12 +1,13 @@
-'use strict';
-
 // Run in an isolated VS Code extension host with examples/hello-http open.
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { setTimeout: sleep } = require('node:timers/promises');
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { debug, workspace, Uri, Location, Position, SourceBreakpoint, type DebugSession } from 'vscode';
+import type { DebugProtocol as DAP } from '@vscode/debugprotocol';
+import { listTargets } from '../sessions';
 
-async function waitFor(getValue, description) {
+async function waitFor<T>(getValue: () => T | Promise<T>, description: string): Promise<NonNullable<T>> {
     const end = Date.now() + 120_000;
     while (Date.now() < end) {
         const value = await getValue();
@@ -16,11 +17,9 @@ async function waitFor(getValue, description) {
     throw new Error(`Timed out waiting for ${description}`);
 }
 
-exports.run = async () => {
-    const vscode = require('vscode');
-    const { listTargets } = require('../adapter.cjs');
-    const { debug, workspace, Uri, Location, Position, SourceBreakpoint } = vscode;
-    const [folder] = workspace.workspaceFolders;
+export async function run() {
+    const folder = workspace.workspaceFolders?.[0];
+    assert(folder, 'Open examples/hello-http to run this test');
     const source = Uri.joinPath(folder.uri, 'src/main.rs');
     const line = fs.readFileSync(source.fsPath, 'utf8').split('\n').findIndex(s => s.includes('host.add_rust_app'));
     assert(line >= 0, 'Open examples/hello-http to run this test');
@@ -29,8 +28,9 @@ exports.run = async () => {
     const registered = () => fs.existsSync(dir) && fs.readdirSync(dir).some(file => file.endsWith('.json'));
     assert(!registered(), 'Use an empty test runtime directory');
     const breakpoint = new SourceBreakpoint(new Location(source, new Position(line, 0)));
-    const sessions = new Map();
-    let stopped, attached;
+    const sessions = new Map<string, DebugSession>();
+    let stopped: DAP.StoppedEvent['body'] | undefined;
+    let attached: DAP.AttachResponse | undefined;
     const tracker = debug.registerDebugAdapterTrackerFactory('tanzanite', {
         createDebugAdapterTracker(session) {
             const kind = session.configuration.request;
@@ -52,10 +52,11 @@ exports.run = async () => {
             type: 'tanzanite', request: 'launch', name: 'Launch Host', runtime: 'rust',
             env: { TANZANITE_DASHBOARD: '0' }
         }));
-        await waitFor(() => stopped, 'Host breakpoint');
-        assert.equal(stopped.reason, 'breakpoint');
+        const stop = await waitFor(() => stopped, 'Host breakpoint');
+        assert.equal(stop.reason, 'breakpoint');
         const host = sessions.get('launch');
-        await host.customRequest('continue', { threadId: stopped.threadId });
+        assert(host);
+        await host.customRequest('continue', { threadId: stop.threadId });
         await waitFor(registered, 'Host registration');
         const findWeb = async () => (await listTargets(folder.uri.fsPath)).find(target => target.name === 'web');
         const web = await waitFor(findWeb, 'web registration');
@@ -63,11 +64,13 @@ exports.run = async () => {
             type: 'tanzanite', request: 'attach', name: 'Attach to web',
             resource: web.name, runId: web.runId
         }));
-        await waitFor(() => attached, 'web attach');
-        assert.equal(attached.success, true, attached.message);
-        await debug.stopDebugging(sessions.get('attach'));
+        const attach = await waitFor(() => attached, 'web attach');
+        assert.equal(attach.success, true, attach.message);
+        const service = sessions.get('attach');
+        assert(service);
+        await debug.stopDebugging(service);
         await waitFor(() => !sessions.has('attach'), 'web detach');
-        assert.equal((await findWeb()).pid, web.pid);
+        assert.equal((await findWeb())?.pid, web.pid);
         await debug.stopDebugging(host);
         await waitFor(() => !sessions.has('launch'), 'Host shutdown');
         await waitFor(() => !registered(), 'Host unregistration');
@@ -78,4 +81,4 @@ exports.run = async () => {
         tracker.dispose();
         terminated.dispose();
     }
-};
+}

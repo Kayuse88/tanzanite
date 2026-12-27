@@ -12,3 +12,6 @@ crate-type = ["cdylib"]
 zed_extension_api = "0.7.0"
 
 [workspace]
+
+[dev-dependencies]
+tempfile = "3"

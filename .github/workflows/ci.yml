@@ -65,27 +65,42 @@ jobs:
             --test environment --test startup_tasks --test discovery --test health_dependencies \
             --test session --test agent -- --ignored --skip http_worker --skip tls_worker --test-threads=1
 
-  extensions:
-    name: VS Code and Zed debuggers
+  vscode:
+    name: VS Code debugger (TypeScript)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: extensions
+        working-directory: extensions/vscode
     steps:
       - *checkout
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '26'
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  zed:
+    name: Zed debugger (Rust)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: extensions/zed
+    steps:
+      - *checkout
       - name: Install Rust and the Zed extension target
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target wasm32-wasip2 --no-self-update
           rustup default 1.100.1
-      - run: node --check extension.cjs
-      - run: node --test test/adapter.test.cjs
-      - run: cargo fmt -- --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - name: Check the native adapter and the extension
+        run: |
+          for manifest in adapter/Cargo.toml Cargo.toml; do
+            cargo fmt --manifest-path "$manifest" -- --check
+            cargo clippy --manifest-path "$manifest" --all-targets --locked -- -D warnings
+            cargo test --manifest-path "$manifest" --locked
+          done
+      - run: cargo test --locked -- --ignored
       - run: cargo build --locked --release --target wasm32-wasip2
 
   dashboard:

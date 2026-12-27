@@ -1,0 +1,29 @@
+[package]
+name = "tanzanite-zed-adapter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[workspace]
+
+# The executable installed by Zed does not need its own debug information.
+# This profile has no effect on the Host or the services being debugged.
+[profile.bundled]
+inherits = "dev"
+debug = 0
+incremental = false
+
+[dependencies]
+anyhow = "1"
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[dev-dependencies]
+tempfile = "3"

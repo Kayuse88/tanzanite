@@ -1,14 +1,12 @@
-'use strict';
+import * as vscode from 'vscode';
+import { listTargets } from './sessions';
 
-const vscode = require('vscode');
-const { listTargets } = require('./adapter.cjs');
-
-function singleFolder() {
+function singleFolder(): vscode.WorkspaceFolder | undefined {
     const folders = vscode.workspace.workspaceFolders;
     if (folders?.length === 1) return folders[0];
 }
 
-function settings(folder) {
+function settings(folder: vscode.WorkspaceFolder) {
     return vscode.workspace.getConfiguration('tanzanite', folder.uri);
 }
 
@@ -21,7 +19,7 @@ async function attach() {
     });
     if (!folder) return;
 
-    const manifestPath = settings(folder).get('manifestPath') || undefined;
+    const manifestPath = settings(folder).get<string>('manifestPath') || undefined;
     const targets = (await listTargets(folder.uri.fsPath, { manifestPath }))
         .filter(target => target.language === 'native' || target.language === 'rust');
     if (!targets.length) {
@@ -50,7 +48,7 @@ async function attach() {
     });
 }
 
-function activate(context) {
+export function activate(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.commands.registerCommand('tanzanite.attach', () =>
             attach().catch(error => vscode.window.showErrorMessage(error.message))
@@ -68,7 +66,7 @@ function activate(context) {
                 }
                 const defaults = settings(folder);
                 for (const key of ['manifestPath', 'lldbPath']) {
-                    const value = defaults.get(key);
+                    const value = defaults.get<string>(key);
                     if (!config[key] && value) config[key] = value;
                 }
                 return config;
@@ -77,9 +75,10 @@ function activate(context) {
         vscode.debug.registerDebugAdapterDescriptorFactory('tanzanite', {
             createDebugAdapterDescriptor(session) {
                 const folder = session.workspaceFolder ?? singleFolder();
-                const env = { ELECTRON_RUN_AS_NODE: '1' };
+                if (!folder) throw new Error('Open the project workspace folder before debugging.');
+                const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
                 if (session.configuration.lldbPath) env.TANZANITE_LLDB_DAP = session.configuration.lldbPath;
-                return new vscode.DebugAdapterExecutable(process.execPath, [context.asAbsolutePath('adapter.cjs')], {
+                return new vscode.DebugAdapterExecutable(process.execPath, [context.asAbsolutePath('dist/adapter.js')], {
                     cwd: folder.uri.fsPath,
                     env
                 });
@@ -87,5 +86,3 @@ function activate(context) {
         })
     );
 }
-
-module.exports = { activate };

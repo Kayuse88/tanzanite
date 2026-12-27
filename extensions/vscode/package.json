@@ -8,11 +8,23 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Kayuse88/tanzanite.git",
-    "directory": "extensions"
+    "directory": "extensions/vscode"
   },
   "engines": { "vscode": "^1.90.0" },
   "categories": ["Debuggers"],
-  "main": "./extension.cjs",
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test dist/test/adapter.test.js",
+    "vscode:prepublish": "npm run build",
+    "package": "npx --yes @vscode/vsce@3 package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "22.14.0",
+    "@types/vscode": "1.90.0",
+    "@vscode/debugprotocol": "1.68.0",
+    "typescript": "5.9.3"
+  },
   "extensionKind": ["workspace"],
   "capabilities": {
     "untrustedWorkspaces": { "supported": false },

@@ -119,8 +119,8 @@ Use the returned run ID with `tanzanite wait web --run <id> --json`, `tanzanite 
 
 The [editor extensions](extensions/README.md) launch the Rust Host with Cargo and LLDB and attach to running native services by name. They use the Host's authenticated debug API directly, so you can start the Host with `cargo run` and debug without installing the Tanzanite CLI.
 
-- In **VS Code**, choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
-- In **Zed**, use the **Tanzanite** adapter in [debug.json](extensions/examples/debug.json) and run **debugger: start**.
+- In **VS Code**, install the [TypeScript extension](extensions/vscode/README.md). Choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
+- In **Zed**, install the [Rust extension](extensions/zed/README.md). Use the **Tanzanite** adapter in [debug.json](extensions/zed/examples/debug.json) and run **debugger: start**.
 
 See the [debugging guide](docs/debugging.md) for installation, the Hello HTTP walkthrough, replicas and the optional CLI adapter.
 
