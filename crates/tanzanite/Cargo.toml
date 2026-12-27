@@ -20,6 +20,7 @@ host = [
 ]
 cargo = ["dep:serde_json", "dep:sha2", "dep:tokio"]
 http = ["dep:reqwest"]
+testing = ["host"]
 rust = ["host", "cargo"]
 javascript = ["host"]
 python = ["host"]
@@ -66,6 +67,7 @@ libc = { version = "0.2", optional = true }
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tower = { version = "0.5", features = ["util"] }
 
 [package.metadata.docs.rs]
@@ -84,6 +86,10 @@ name = "container_options"
 required-features = ["host"]
 
 [[test]]
+name = "containers"
+required-features = ["testing", "redis", "postgres", "mysql"]
+
+[[test]]
 name = "discovery"
 required-features = ["host"]
 
@@ -98,6 +104,10 @@ required-features = ["host"]
 [[test]]
 name = "publish"
 required-features = ["redis", "postgres", "mysql"]
+
+[[test]]
+name = "session"
+required-features = ["testing"]
 
 [[test]]
 name = "startup_tasks"

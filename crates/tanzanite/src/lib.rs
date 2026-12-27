@@ -2,6 +2,7 @@
 //!
 //! The default `host` feature includes the runtime and dashboard. Enable features
 //! such as `rust`, `python`, `javascript` or `redis` to add methods to [`ResourceBuilder`].
+//! Enable `testing` in dev-dependencies to use `tanzanite::testing::TestApp`.
 //!
 //! ```
 //! use tanzanite::ResourceBuilder;
@@ -44,6 +45,8 @@ mod parameter;
 mod reference;
 mod runtime;
 mod session;
+#[cfg(feature = "testing")]
+pub mod testing;
 pub use builder::{
     service_name, Container, Process, ProcessPreparation, Resource, ResourceBuilder,
 };

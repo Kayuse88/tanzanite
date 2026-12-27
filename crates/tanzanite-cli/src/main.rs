@@ -42,9 +42,11 @@ enum Action {
         #[command(flatten)]
         options: scaffold::Options,
     },
-    /// Enable a Tanzanite feature or add the testing dev-dependency
+    /// Enable a feature on the Host's tanzanite dependency
     Add {
+        /// Feature to enable. Use testing to enable test helpers in [dev-dependencies] only.
         integration: String,
+        /// Use a local Tanzanite checkout when adding a new dependency
         #[arg(long)]
         sdk_path: Option<PathBuf>,
     },

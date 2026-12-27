@@ -1,6 +1,6 @@
 use anyhow::{ensure, Result};
 use std::time::Duration;
-use tanzanite_testing::{Host, TestApp};
+use tanzanite::{testing::TestApp, Host};
 
 #[tokio::test]
 #[ignore = "requires Docker and the official Redis, PostgreSQL and MySQL images"]

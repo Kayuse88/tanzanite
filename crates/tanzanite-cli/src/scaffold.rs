@@ -47,16 +47,16 @@ pub struct Options {
     pub sdk_path: Option<PathBuf>,
 }
 
-fn dependency(name: &str, sdk: Option<&Path>) -> Result<Item> {
+fn dependency(sdk: Option<&Path>) -> Result<Item> {
     if let Some(root) = sdk {
         let path = root
             .join("crates")
-            .join(name)
+            .join("tanzanite")
             .canonicalize()
-            .with_context(|| format!("cannot find '{name}' in {}", root.display()))?;
+            .with_context(|| format!("cannot find 'tanzanite' in {}", root.display()))?;
         ensure!(
             path.join("Cargo.toml").is_file(),
-            "missing manifest for '{name}'"
+            "missing manifest for 'tanzanite'"
         );
         let mut dep = InlineTable::new();
         dep.insert(
@@ -67,6 +67,25 @@ fn dependency(name: &str, sdk: Option<&Path>) -> Result<Item> {
     } else {
         Ok(value(VERSION))
     }
+}
+
+// Cargo requires a single source for a dependency across normal and dev builds.
+// Keep its package identity and source, leaving feature choices in each section.
+fn source_dependency(dep: &Item) -> Result<Item> {
+    if let Some(version) = dep.as_str() {
+        return Ok(value(version));
+    }
+    let mut table = dep.clone();
+    table.make_value();
+    let source = table
+        .as_inline_table_mut()
+        .context("expected a tanzanite dependency table or version")?;
+    for key in ["features", "optional", "public"] {
+        source.remove(key);
+    }
+    source.fmt();
+    source.decor_mut().clear();
+    Ok(table)
 }
 
 fn enable_feature(dep: &mut Item, feature: &str) -> Result<bool> {
@@ -105,7 +124,7 @@ anyhow = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 "#
     .parse::<DocumentMut>()?;
-    let mut dep = dependency("tanzanite", sdk)?;
+    let mut dep = dependency(sdk)?;
     enable_feature(&mut dep, feature)?;
     doc["dependencies"]["tanzanite"] = dep;
     Ok(doc.to_string())
@@ -188,34 +207,68 @@ pub async fn add(explicit: Option<&Path>, integration: &str, sdk: Option<&Path>)
             INTEGRATIONS.join(", ")
         );
     }
-    let path = crate::project::host_manifest(explicit).await?;
+    let (path, workspace) = crate::project::host_manifests(explicit).await?;
     let mut doc = fs::read_to_string(&path)?.parse::<DocumentMut>()?;
-    let (section, name) = if id == "testing" {
-        ("dev-dependencies", "tanzanite-testing")
+    let root = if workspace != path {
+        Some(fs::read_to_string(&workspace)?.parse::<DocumentMut>()?)
     } else {
-        ("dependencies", "tanzanite")
+        None
+    };
+    let inherited = root
+        .as_ref()
+        .unwrap_or(&doc)
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"));
+    let (section, other) = if id == "testing" {
+        ("dev-dependencies", "dependencies")
+    } else {
+        ("dependencies", "dev-dependencies")
+    };
+    let matching = |section: &str, name: &str| {
+        doc.get(section)?
+            .as_table_like()?
+            .iter()
+            .find(|(key, dep)| {
+                let source = if dep.get("workspace").and_then(Item::as_bool) == Some(true) {
+                    inherited.and_then(|d| d.get(key)).unwrap_or(dep)
+                } else {
+                    dep
+                };
+                source.get("package").and_then(Item::as_str).unwrap_or(key) == name
+            })
+    };
+    let existing = matching(section, "tanzanite");
+    let previous = matching(other, "tanzanite");
+    let name = existing
+        .or(previous)
+        .map_or("tanzanite", |(name, _)| name)
+        .to_owned();
+    if id == "testing" && matching(section, "tanzanite-testing").is_some() {
+        eprintln!(
+            "Migrate your tests to {}::testing::TestApp, then remove the old tanzanite-testing dependency.",
+            name.replace('-', "_")
+        );
+    }
+    let new = match (existing, previous) {
+        (Some(_), _) => None,
+        (None, Some((_, dep))) => Some(source_dependency(dep)?),
+        (None, None) => Some(dependency(sdk)?),
     };
     let deps = doc
         .entry(section)
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_like_mut()
         .context("dependency section must be a TOML table")?;
-    let existing = deps.iter_mut().find_map(|(key, dep)| {
-        let package = dep.get("package").and_then(Item::as_str).unwrap_or(&key);
-        (package == name).then_some(dep)
-    });
-    if let Some(dep) = existing {
-        if id == "testing" || !enable_feature(dep, id)? {
-            println!("{id} is already enabled in {}", path.display());
-            return Ok(());
-        }
+    let dep = if let Some(source) = new {
+        ensure!(!deps.contains_key(&name), "'{name}' names another package");
+        deps.entry(&name).or_insert(source)
     } else {
-        ensure!(!deps.contains_key(name), "'{name}' names another package");
-        let mut dep = dependency(name, sdk)?;
-        if id != "testing" {
-            enable_feature(&mut dep, id)?;
-        }
-        deps.insert(name, dep);
+        deps.get_mut(&name)
+            .context("missing tanzanite dependency")?
+    };
+    if !enable_feature(dep, id)? {
+        println!("{id} is already enabled in {}", path.display());
+        return Ok(());
     }
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.as_file()

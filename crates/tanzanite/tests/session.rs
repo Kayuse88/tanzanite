@@ -6,8 +6,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tanzanite::ResourceEvent;
-use tanzanite_testing::{Host, TestApp};
+use tanzanite::{testing::TestApp, Host, ResourceEvent};
 
 #[tokio::test]
 #[ignore = "started by the session test"]
@@ -195,46 +194,52 @@ async fn tls_health_and_discovery() -> Result<()> {
         .args(["--ignored", "--exact", "http_worker", "--nocapture"])
         .http_endpoint("TANZANITE_FIXTURE_PORT")
         .http_health_check("/");
-    let app = TestApp::start(host).await?;
+    let app = TestApp::launch(host.build()?).await?;
     let verify = async {
+        ensure!(app.get("secure", "/health").await?.text().await? == "ok");
+        ensure!(app.get("plain", "/").await?.text().await? == "worker");
+        ensure!(app.get("plain", "//example.org").await.is_err());
         let url = app.endpoint("secure", "https")?;
-        ensure!(app.client().get(&url).send().await?.text().await? == "ok");
-        let resolver = tanzanite::discovery::Resolver::from_pairs([(
-            "services__secure__https__0",
-            url.clone(),
-        )]);
-        let client = tanzanite::discovery::HttpClient::from_parts(resolver, app.client().clone());
-        ensure!(
-            client
-                .get("https+http://secure/items")
-                .await?
-                .text()
-                .await?
-                == "ok"
-        );
         let untrusted = reqwest::Client::builder().no_proxy().build()?;
         ensure!(untrusted.get(&url).send().await.is_err());
-        let plain = app.endpoint("plain", "http")?;
-        let refused = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-        let resolver = tanzanite::discovery::Resolver::from_pairs([
-            ("services__secure__https__0", url),
-            ("services__secure__http__0", plain.clone()),
-            ("services__offline__https__0", format!("https://{refused}")),
-            ("services__offline__http__0", plain),
-        ]);
-        let client = tanzanite::discovery::HttpClient::from_parts(resolver, untrusted);
-        ensure!(
-            client.get("https+http://secure/").await.is_err(),
-            "TLS failure caused downgrade"
-        );
-        ensure!(
-            client
-                .get("https+http://offline/")
-                .await?
-                .status()
-                .is_success(),
-            "unreachable endpoint prevented fallback"
-        );
+        #[cfg(feature = "http")]
+        {
+            let resolver = tanzanite::discovery::Resolver::from_pairs([(
+                "services__secure__https__0",
+                url.clone(),
+            )]);
+            let client =
+                tanzanite::discovery::HttpClient::from_parts(resolver, app.client().clone());
+            ensure!(
+                client
+                    .get("https+http://secure/items")
+                    .await?
+                    .text()
+                    .await?
+                    == "ok"
+            );
+            let plain = app.endpoint("plain", "http")?;
+            let refused = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+            let resolver = tanzanite::discovery::Resolver::from_pairs([
+                ("services__secure__https__0", url),
+                ("services__secure__http__0", plain.clone()),
+                ("services__offline__https__0", format!("https://{refused}")),
+                ("services__offline__http__0", plain),
+            ]);
+            let client = tanzanite::discovery::HttpClient::from_parts(resolver, untrusted);
+            ensure!(
+                client.get("https+http://secure/").await.is_err(),
+                "TLS failure caused downgrade"
+            );
+            ensure!(
+                client
+                    .get("https+http://offline/")
+                    .await?
+                    .status()
+                    .is_success(),
+                "unreachable endpoint prevented fallback"
+            );
+        }
         Ok::<_, anyhow::Error>(())
     }
     .await;

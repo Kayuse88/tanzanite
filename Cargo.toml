@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/tanzanite",
-    "crates/tanzanite-testing",
     "crates/tanzanite-cli",
     "examples/hello-http",
     "examples/hello-http/web",

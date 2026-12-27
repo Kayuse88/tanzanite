@@ -1861,6 +1861,7 @@ dependencies = [
  "tempfile",
  "time",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tonic",
  "tower",
@@ -1887,19 +1888,6 @@ dependencies = [
  "toml_edit",
  "uuid",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "tanzanite-testing"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "axum",
- "reqwest",
- "tanzanite",
- "tempfile",
- "tokio",
- "tokio-rustls",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ The Host uses Microsoft DCP by default. Run `tanzanite doctor --runtime rust` an
 
 The default `http` template creates a standalone `host/` and a Rust `web/` service with a Dockerfile. Other options are `--template redis` for an authenticated Redis server with persistent data and `--template minimal` for a single startup task. Use `tanzanite init` in an existing Cargo binary package to register that application without changing its source or manifest. An existing `host/` directory is left alone.
 
-`tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use `tanzanite add testing` to put `tanzanite-testing` in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
+`tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use [`tanzanite add testing`](#write-integration-tests) to enable the testing feature in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
 
 ## Connect to data services
 
@@ -173,14 +173,28 @@ Certificates last at most seven days. Files are scoped to the session, including
 
 ## Write integration tests
 
-Add `tanzanite-testing` as a dev dependency. Build a fresh Host for each test. The background API starts the selected runtime with isolated controls, skips browser startup and keeps the process's signal handlers intact.
+Run `tanzanite add testing` from the Host project. The CLI enables `testing` on the same `tanzanite` dependency under `[dev-dependencies]`. With Cargo resolver 2 or later, normal builds leave the test helpers disabled. The feature enables `host` even with default features disabled.
+
+The published 0.5.0 release predates this feature. To try it from a checkout, use the CLI built from that checkout and the same SDK path in both dependency sections. For example, if the SDK checkout is next to the Host directory, use
+
+```toml
+[dependencies]
+tanzanite = { path = "../tanzanite/crates/tanzanite" }
+
+[dev-dependencies]
+tanzanite = { path = "../tanzanite/crates/tanzanite", features = ["testing"] }
+```
+
+When migrating, replace `use tanzanite_testing::{Host, TestApp};` with the import below and remove the old `tanzanite-testing` dev dependency once all tests use the new module.
+
+Build a fresh Host for each test. The background API starts the selected runtime with isolated controls, skips browser startup and keeps the process's signal handlers intact.
 
 ```rust
-use tanzanite_testing::{Host, TestApp};
+use tanzanite::{testing::TestApp, Host, Runtime};
 
 #[tokio::test]
 async fn health() -> anyhow::Result<()> {
-    let host = Host::new();
+    let host = Host::new().runtime(Runtime::Rust);
     host.add_process("api", "./api")
         .http_endpoint("PORT")
         .http_health_check("/health");

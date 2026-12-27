@@ -504,7 +504,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 
 ## Test and publish an application
 
-- Add [`tanzanite-testing`](docs/services.md#write-integration-tests) for in-process test fixtures with status, logs, HTTP clients, controls and explicit teardown. `TestApp::start(host).await?` skips the browser and CLI registration.
+- Run [`tanzanite add testing`](docs/services.md#write-integration-tests) to enable the `testing` feature in dev-dependencies. Use `tanzanite::testing::TestApp` for an isolated Host with status, logs, an HTTP client, resource controls and explicit teardown.
 - Run `tanzanite publish` to generate `artifacts/compose/compose.yaml` and `.env.example` without launching the application or resolving credentials. Processes require `.publish_image(...)` or `.publish_dockerfile(...)`.
 - Check the generated configuration with `tanzanite deploy --dry-run`. Run `tanzanite deploy` to build and start the project in the selected Docker context. Use `tanzanite down` to remove the deployment and keep its data volumes. See the [Compose guide](docs/compose.md) for inputs, readiness and cleanup.
 
@@ -512,9 +512,8 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 
 | Path | Purpose |
 | --- | --- |
-| `crates/tanzanite` | Host, application model, Rust runtime, Microsoft DCP adapter, telemetry, embedded dashboard, Compose and optional [integrations](crates/README.md#choose-an-integration) |
+| `crates/tanzanite` | Host, application model, Rust runtime, Microsoft DCP adapter, telemetry, embedded dashboard, Compose, [integration tests](docs/services.md#write-integration-tests) and optional [integrations](crates/README.md#choose-an-integration) |
 | `crates/tanzanite-cli` | Project creation, diagnostics, resource control, Compose publication and deployment |
-| `crates/tanzanite-testing` | Dev dependency for tests against an isolated application |
 | [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
 | [`examples/hello-http`](examples/hello-http/README.md) | Run an HTTP server without Docker and inspect its assigned address and request logs |
 | [`examples/hello-javascript`](examples/hello-javascript/README.md) | Run a server using Node.js's built-in HTTP module through a package script |
@@ -564,7 +563,7 @@ GitHub issues a [job token](https://docs.github.com/en/actions/concepts/security
 | Workflow filename | `package.yml` |
 | Environment name | `crates-io` |
 
-Configure the three packages in their respective settings pages for [tanzanite](https://crates.io/crates/tanzanite/settings), [tanzanite-cli](https://crates.io/crates/tanzanite-cli/settings) and [tanzanite-testing](https://crates.io/crates/tanzanite-testing/settings). New crates need a first manual publication before registration.
+Configure both packages on the settings pages for [tanzanite](https://crates.io/crates/tanzanite/settings) and [tanzanite-cli](https://crates.io/crates/tanzanite-cli/settings). New crates need a first manual publication before registration.
 
 ### Write and preview release notes
 
@@ -583,7 +582,7 @@ git tag -a v0.5.0 -m "Tanzanite v0.5.0"
 git push origin refs/tags/v0.5.0
 ```
 
-After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes, seven CLI archives and seven checksums once all three crates are on crates.io and match the packaged checksums.
+After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes, seven CLI archives and seven checksums once both crates are on crates.io and match the packaged checksums.
 
 When a release adds new crates, the **Publish to crates.io** job lists the unregistered names and waits up to 15 minutes after publishing their existing dependencies. For the [first publication](https://crates.io/docs/trusted-publishing), use an authenticated Cargo client from a clean checkout of the exact tagged commit with the workflow's Rust version. Run `cargo publish --locked --registry crates-io -p <new-crate>` for each listed crate in dependency order. Keep the local credential out of repository secrets and configure Trusted Publishing for subsequent versions.
 
@@ -642,11 +641,11 @@ cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard -- --ignored
 ```
 
-The testing crate also exercises replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Pre-pull `redis:7`, `postgres:17`, `mysql:8.4` and `caddy:2-alpine` before running the container suite.
+The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Pre-pull `redis:7`, `postgres:17`, `mysql:8.4` and `caddy:2-alpine` before running the container suite.
 
 ```sh
-cargo test --locked -p tanzanite-testing --test session -- --ignored --skip http_worker --skip tls_worker
-cargo test --locked -p tanzanite-testing --test containers -- --ignored
+cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
+cargo test --locked -p tanzanite --features testing,databases --test containers -- --ignored
 cargo test --locked -p tanzanite --all-features --lib all_grpc_services -- --ignored
 ```
 

@@ -1,24 +1,29 @@
-//! Integration tests for a real Host. No global environment changes or CLI required.
+//! Integration tests for a real Host. Enable the `testing` feature in dev-dependencies.
 //!
 //! ```no_run
-//! use tanzanite_testing::{Host, Runtime, TestApp};
+//! use tanzanite::{testing::TestApp, Host, Runtime};
 //!
 //! # async fn test() -> anyhow::Result<()> {
 //! let host = Host::new().runtime(Runtime::Rust);
 //! host.add_process("api", "./api").http_endpoint("PORT").http_health_check("/health");
 //! let app = TestApp::start(host).await?;
-//! let response = app.get("api", "/health").await?;
+//! let response = app.get("api", "/health").await;
 //! app.shutdown().await?;
-//! assert!(response.status().is_success());
+//! assert!(response?.status().is_success());
 //! # Ok(()) }
 //! ```
 use std::{ops::Deref, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Client, Response};
-pub use tanzanite::{Application, HealthStatus, Host, ResourceStatus, RunningApplication, Runtime};
 use tokio::time::{sleep, timeout};
 
+use crate::{Application, HealthStatus, Host, ResourceStatus, RunningApplication};
+
+/// An isolated [`RunningApplication`] with an HTTP client that trusts the session's CA.
+///
+/// Use the application methods directly to inspect logs, control resources or
+/// resolve endpoints. Call [`Self::shutdown`] before the test runtime exits.
 pub struct TestApp {
     application: RunningApplication,
     client: Client,
@@ -37,6 +42,7 @@ impl TestApp {
         Self::launch(host.build()?).await
     }
 
+    /// Start an application previously built with [`Host::build`].
     pub async fn launch(app: Application) -> Result<Self> {
         let application = app.start().await?;
         let mut builder = Client::builder()
@@ -72,6 +78,7 @@ impl TestApp {
         .with_context(|| format!("waiting for '{name}' timed out"))?
     }
 
+    /// Access the session's HTTP client for custom requests.
     pub fn client(&self) -> &Client {
         &self.client
     }
@@ -91,6 +98,7 @@ impl TestApp {
         Ok(self.client.get(format!("{base}{path}")).send().await?)
     }
 
+    /// Wait for resource cleanup and lifecycle callbacks to finish.
     pub async fn shutdown(self) -> Result<()> {
         self.application.shutdown().await
     }

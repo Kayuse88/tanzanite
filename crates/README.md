@@ -129,9 +129,6 @@ The `tanzanite` crate includes the Host and all built-in integrations. Enable th
 ```toml
 [dependencies]
 tanzanite = { version = "0.5", features = ["rust", "redis", "postgres"] }
-
-[dev-dependencies]
-tanzanite-testing = "0.5"
 ```
 
 ```rust
@@ -157,8 +154,9 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | `frontend` | JavaScript, Bun, pnpm, Yarn and Turbo |
 | `databases` | Redis, PostgreSQL and MySQL |
 | `full` | All integrations and the optional Rust HTTP client |
+| `testing` | `tanzanite::testing::TestApp` for isolated integration tests. Enables `host` and is separate from `full`. |
 
-Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing` to add `tanzanite-testing` as a dev dependency for [in-process integration tests](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#write-integration-tests).
+Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing` to enable the `testing` feature on `tanzanite` under `[dev-dependencies]`. See [in-process integration tests](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#write-integration-tests) for setup and migration.
 
 ## Build an integration
 
@@ -168,7 +166,7 @@ Use `&self` on registration methods so callers can hold several resource handles
 
 ## Upgrade from 0.4
 
-1. Replace the separate Host and integration dependencies with `tanzanite = "0.5"` and the [features](#choose-an-integration) you use. Update the CLI and any `tanzanite-testing` dev dependency to 0.5.
+1. Replace the separate Host and integration dependencies with `tanzanite = "0.5"` and the [features](#choose-an-integration) you use. Update the CLI to match your Host.
 2. Import `tanzanite::Host` and any types such as `tanzanite::RustApp` directly. Remove built-in extension trait imports. The methods are now available on the builder.
 3. Check the names applications read from their environment. Use `.env_style(tanzanite::EnvStyle::DotNet)` on a consumer that expects the previous `services__…` and `ConnectionStrings__…` names. Use `.env()` to set an exact key.
 

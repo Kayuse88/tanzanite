@@ -34,7 +34,7 @@ jobs:
         run: |
           cargo check --locked -p tanzanite --no-default-features
           cargo check --locked -p tanzanite-cli
-          for feature in host http rust javascript python bun pnpm yarn turbo redis postgres mysql; do
+          for feature in host http testing rust javascript python bun pnpm yarn turbo redis postgres mysql; do
             cargo check --locked -p tanzanite --no-default-features --features "$feature"
           done
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
