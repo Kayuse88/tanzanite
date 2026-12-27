@@ -1,0 +1,98 @@
+{
+  "name": "tanzanite",
+  "displayName": "Tanzanite",
+  "description": "Launch a Tanzanite Host and attach LLDB to local Hosts, services and replicas.",
+  "version": "0.1.0",
+  "publisher": "Kayuse88",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kayuse88/tanzanite.git",
+    "directory": "editors"
+  },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Debuggers"],
+  "main": "./extension.cjs",
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "activationEvents": ["onDebugResolve:tanzanite"],
+  "contributes": {
+    "commands": [
+      {
+        "command": "tanzanite.attach",
+        "category": "Tanzanite",
+        "title": "Attach to Running Target"
+      }
+    ],
+    "configuration": {
+      "title": "Tanzanite",
+      "properties": {
+        "tanzanite.manifestPath": {
+          "type": "string",
+          "scope": "resource",
+          "description": "Host Cargo.toml path relative to the workspace folder. Leave empty for automatic discovery."
+        },
+        "tanzanite.lldbPath": {
+          "type": "string",
+          "scope": "machine-overridable",
+          "description": "Path to the LLVM lldb-dap executable. Leave empty for automatic discovery."
+        }
+      }
+    },
+    "breakpoints": [
+      { "language": "rust" },
+      { "language": "c" },
+      { "language": "cpp" }
+    ],
+    "debuggers": [
+      {
+        "type": "tanzanite",
+        "label": "Tanzanite",
+        "languages": ["rust"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "manifestPath": { "type": "string", "description": "Path to the Host Cargo.toml, relative to the workspace folder or absolute." },
+              "bin": { "type": "string", "description": "Host binary target to build." },
+              "runtime": { "type": "string", "enum": ["rust", "microsoft"], "description": "DCP runtime for the new Host." },
+              "lldbPath": { "type": "string", "description": "Path to the LLVM lldb-dap executable." },
+              "stopOnEntry": { "type": "boolean", "description": "Pause on entry to the Host." },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "Arguments to pass to the Host." },
+              "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables for the Host." }
+            }
+          },
+          "attach": {
+            "properties": {
+              "manifestPath": { "type": "string", "description": "Cargo.toml path used to find the running Host's workspace." },
+              "resource": { "type": "string", "description": "Exact service or replica name. Omit to attach to the Host." },
+              "runId": { "type": "string", "description": "Host run ID when several sessions share the workspace." },
+              "lldbPath": { "type": "string", "description": "Path to the LLVM lldb-dap executable." },
+              "stopOnEntry": { "type": "boolean", "description": "Pause immediately after attaching." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "tanzanite", "request": "launch", "name": "Tanzanite: Launch Host" },
+          { "type": "tanzanite", "request": "attach", "name": "Tanzanite: Attach to Host" }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Tanzanite: Launch Host",
+            "body": { "type": "tanzanite", "request": "launch", "name": "Tanzanite: Launch Host" }
+          },
+          {
+            "label": "Tanzanite: Attach to Host",
+            "body": { "type": "tanzanite", "request": "attach", "name": "Tanzanite: Attach to Host" }
+          },
+          {
+            "label": "Tanzanite: Attach to Service or Replica",
+            "body": { "type": "tanzanite", "request": "attach", "name": "Tanzanite: Attach to ${1:web}", "resource": "${1:web}" }
+          }
+        ]
+      }
+    ]
+  }
+}

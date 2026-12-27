@@ -29,6 +29,7 @@ impl ResourceBuilder {
         })?;
         Ok(self
             .add_process(name, "node")
+            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg("--")
@@ -75,6 +76,7 @@ impl ResourceBuilder {
         );
         Ok(self
             .add_process(name, "node")
+            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg(format!("--run={script}"))

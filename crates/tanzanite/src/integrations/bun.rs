@@ -100,6 +100,7 @@ impl BunWorkspace {
         };
         Ok(builder
             .add_process(name, executable)
+            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable)
             .cwd(root))
     }

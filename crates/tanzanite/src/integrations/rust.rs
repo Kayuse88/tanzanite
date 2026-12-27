@@ -70,6 +70,8 @@ impl ResourceBuilder {
         if let Some(directory) = directory {
             resource.cwd(directory);
         }
-        resource.env_style(crate::EnvStyle::Portable)
+        resource
+            .debug_language("rust")
+            .env_style(crate::EnvStyle::Portable)
     }
 }

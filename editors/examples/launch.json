@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "tanzanite",
+      "name": "Launch Hello HTTP",
+      "request": "launch",
+      "manifestPath": "examples/hello-http/Cargo.toml",
+      "runtime": "rust"
+    },
+    {
+      "type": "tanzanite",
+      "name": "Attach to Host",
+      "request": "attach"
+    },
+    {
+      "type": "tanzanite",
+      "name": "Attach to web",
+      "request": "attach",
+      "resource": "web"
+    }
+  ]
+}

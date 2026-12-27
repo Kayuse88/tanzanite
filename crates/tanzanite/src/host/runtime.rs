@@ -47,7 +47,7 @@ pub(crate) async fn start(
 }
 
 async fn run_session(
-    app: Application,
+    mut app: Application,
     parameters: Arc<Parameters>,
     stop: CancellationToken,
     ready: Option<tokio::sync::oneshot::Sender<Api>>,
@@ -80,6 +80,7 @@ async fn run_session(
     } else {
         signals(stop.clone())?
     };
+    let debug_languages = Arc::new(std::mem::take(&mut app.debug_languages));
     let mut model = tokio::select! {
         biased;
         _ = stop.cancelled() => return Ok(()),
@@ -152,6 +153,8 @@ async fn run_session(
     let execution = async {
         let _watches = client.watch(&observed, &model);
         let api = Api {
+            run_id,
+            debug_languages,
             collector,
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
             parameters: parameters.clone(),

@@ -57,3 +57,7 @@ __pycache__/
 .venv/
 node_modules/
 .turbo/
+
+# Local editor extension builds
+/editors/extension.wasm
+/editors/*.vsix

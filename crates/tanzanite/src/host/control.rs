@@ -1,4 +1,5 @@
 mod actions;
+mod debug;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -28,6 +29,8 @@ pub(crate) use actions::{Action, Controls};
 
 #[derive(Clone)]
 pub(crate) struct Api {
+    pub run_id: uuid::Uuid,
+    pub debug_languages: Arc<BTreeMap<String, &'static str>>,
     pub ca: Option<Arc<[u8]>>,
     pub collector: Option<std::net::SocketAddr>,
     pub parameters: Arc<crate::host::parameters::Parameters>,
@@ -42,6 +45,7 @@ pub(crate) struct Api {
 pub(crate) fn router(api: Api, token: &str) -> Router {
     let bearer = format!("Bearer {token}");
     Router::new()
+        .route("/v1/debug/targets", get(debug::targets))
         .route("/v1/resources", get(resources))
         .route("/v1/resources/{name}/{action}", post(resource_action))
         .route(

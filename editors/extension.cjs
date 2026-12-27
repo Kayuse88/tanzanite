@@ -1,0 +1,91 @@
+'use strict';
+
+const vscode = require('vscode');
+const { listTargets } = require('./adapter.cjs');
+
+function singleFolder() {
+    const folders = vscode.workspace.workspaceFolders;
+    if (folders?.length === 1) return folders[0];
+}
+
+function settings(folder) {
+    return vscode.workspace.getConfiguration('tanzanite', folder.uri);
+}
+
+async function attach() {
+    if (!vscode.workspace.workspaceFolders?.length) {
+        return vscode.window.showErrorMessage('Open a Tanzanite workspace before attaching.');
+    }
+    const folder = singleFolder() ?? await vscode.window.showWorkspaceFolderPick({
+        placeHolder: 'Select the Tanzanite Host workspace'
+    });
+    if (!folder) return;
+
+    const manifestPath = settings(folder).get('manifestPath') || undefined;
+    const targets = (await listTargets(folder.uri.fsPath, { manifestPath }))
+        .filter(target => target.language === 'native' || target.language === 'rust');
+    if (!targets.length) {
+        return vscode.window.showInformationMessage('No running Tanzanite targets found in this workspace.');
+    }
+    const choice = await vscode.window.showQuickPick(targets.map(target => ({
+        label: target.kind === 'host' ? 'Host' : target.name,
+        description: [target.program, target.language, `PID ${target.pid}`].filter(Boolean).join(' · '),
+        detail: `Run ${target.runId}`,
+        target
+    })), {
+        placeHolder: 'Select a Tanzanite Host, service or replica',
+        matchOnDescription: true,
+        matchOnDetail: true
+    });
+    if (!choice) return;
+
+    // Resolve the PID again inside the adapter in case the process restarted.
+    const { target } = choice;
+    return vscode.debug.startDebugging(folder, {
+        type: 'tanzanite',
+        request: 'attach',
+        name: `Tanzanite: Attach to ${choice.label}`,
+        runId: target.runId,
+        ...(target.kind === 'process' && { resource: target.name })
+    });
+}
+
+function activate(context) {
+    context.subscriptions.push(
+        vscode.commands.registerCommand('tanzanite.attach', () =>
+            attach().catch(error => vscode.window.showErrorMessage(error.message))
+        ),
+        vscode.debug.registerDebugConfigurationProvider('tanzanite', {
+            resolveDebugConfiguration(folder, config) {
+                folder ??= singleFolder();
+                if (!folder) {
+                    vscode.window.showErrorMessage('Open a Tanzanite project and start debugging from its workspace folder.');
+                    return;
+                }
+                // F5 with no launch.json supplies an empty configuration.
+                if (!config.request && !config.name) {
+                    config = { type: 'tanzanite', request: 'launch', name: 'Tanzanite: Launch Host' };
+                }
+                const defaults = settings(folder);
+                for (const key of ['manifestPath', 'lldbPath']) {
+                    const value = defaults.get(key);
+                    if (!config[key] && value) config[key] = value;
+                }
+                return config;
+            }
+        }),
+        vscode.debug.registerDebugAdapterDescriptorFactory('tanzanite', {
+            createDebugAdapterDescriptor(session) {
+                const folder = session.workspaceFolder ?? singleFolder();
+                const env = { ELECTRON_RUN_AS_NODE: '1' };
+                if (session.configuration.lldbPath) env.TANZANITE_LLDB_DAP = session.configuration.lldbPath;
+                return new vscode.DebugAdapterExecutable(process.execPath, [context.asAbsolutePath('adapter.cjs')], {
+                    cwd: folder.uri.fsPath,
+                    env
+                });
+            }
+        })
+    );
+}
+
+module.exports = { activate };

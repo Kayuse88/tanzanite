@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "required": ["request"],
+  "properties": {
+    "request": {
+      "type": "string",
+      "enum": ["launch", "attach"],
+      "description": "Launch a Host or attach to a running Host or service."
+    },
+    "manifestPath": {
+      "type": "string",
+      "description": "Path to the Host Cargo.toml, relative to the worktree or absolute."
+    },
+    "runtime": {
+      "type": "string",
+      "enum": ["rust", "microsoft"],
+      "description": "Runtime to use when launching the Host."
+    },
+    "bin": {
+      "type": "string",
+      "description": "Cargo binary target to launch when the Host package has several binaries."
+    },
+    "resource": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Attach to this service or replica by name. Omit to attach to the Host."
+    },
+    "runId": {
+      "type": "string",
+      "description": "Select a specific running Host session for attach."
+    },
+    "lldbPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Path to the LLVM lldb-dap executable."
+    },
+    "stopOnEntry": {
+      "type": "boolean",
+      "description": "Pause execution when the debugger connects."
+    },
+    "args": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Arguments to pass to the Host on launch."
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Environment variables to pass to the Host on launch."
+    }
+  }
+}

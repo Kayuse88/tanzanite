@@ -93,11 +93,12 @@ impl Host {
     /// ```
     pub fn build(self) -> Result<Application> {
         self.validate()?;
-        let (model, preparations) = self.builder.into_parts();
+        let draft = self.builder.into_draft();
         Ok(Application {
             runtime: self.runtime,
-            model,
-            preparations,
+            model: draft.model,
+            preparations: draft.preparations,
+            debug_languages: draft.debug_languages,
         })
     }
 
@@ -126,6 +127,7 @@ pub struct Application {
     runtime: Runtime,
     model: AppModel,
     preparations: BTreeMap<String, ProcessPreparation>,
+    debug_languages: BTreeMap<String, &'static str>,
 }
 
 impl Application {

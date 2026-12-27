@@ -128,7 +128,10 @@ impl YarnWorkspace {
             };
             builder.add_process(name, executable)
         };
-        resource.env_style(crate::EnvStyle::Portable).cwd(root);
+        resource
+            .debug_language("javascript")
+            .env_style(crate::EnvStyle::Portable)
+            .cwd(root);
         // Classic consumes one separator in each Yarn invocation. Keep flags
         // for the workload intact across both the workspace and inner command.
         if let Some(package) = self.package {

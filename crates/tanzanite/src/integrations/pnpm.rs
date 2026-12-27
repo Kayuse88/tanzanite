@@ -113,6 +113,7 @@ impl PnpmWorkspace {
         };
         let resource = builder
             .add_process(name, executable)
+            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable);
         // Package scripts can launch another pnpm. Carry the setting into that process too.
         resource

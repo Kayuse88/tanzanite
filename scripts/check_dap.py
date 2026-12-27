@@ -1,4 +1,4 @@
-"""Run after cargo build -p tanzanite-cli. Pass --attach to also debug web."""
+"""Test editor extensions with --extension, or the built CLI. Add --attach to debug web."""
 
 import argparse
 import asyncio
@@ -104,21 +104,43 @@ async def adapter(command, env):
     assert proc.returncode == 0, proc.returncode
 
 
+def resources(cli, env, sessions):
+    if cli:
+        result = subprocess.run([cli, "ps", "--json", *MANIFEST], cwd=ROOT,
+                                env=env, capture_output=True, timeout=10)
+        return json.loads(result.stdout) if result.returncode == 0 else []
+    # Query the Host directly. The extension path must work without a built CLI.
+    session = json.loads(next(sessions.glob("*.json")).read_text())
+    assert session["address"].startswith("127.0.0.1:")
+    with closing(HTTPConnection(session["address"], timeout=5)) as http:
+        http.request("GET", "/v1/resources", headers={"Authorization": "Bearer " + session["token"]})
+        response = http.getresponse()
+        assert response.status == 200, response.status
+        return json.loads(response.read())
+
+
 async def wait_for_web(cli, env, sessions):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         if any(sessions.glob("*.json")):
-            result = subprocess.run([cli, "ps", "--json", *MANIFEST], cwd=ROOT,
-                                    env=env, capture_output=True, timeout=10)
-            if result.returncode == 0:
-                for row in json.loads(result.stdout):
-                    if row["name"] == "web" and row.get("health") == "Healthy":
-                        return row
+            for row in resources(cli, env, sessions):
+                if row["name"] == "web" and row.get("health") == "Healthy":
+                    return row
         await asyncio.sleep(0.25)
     raise TimeoutError("web did not become healthy")
 
 
 def profiles(cli, editor, backend):
+    if not cli:
+        extension = ROOT / "editors"
+        command = ["node", str(extension / "adapter.cjs")]
+        if editor == "vscode":
+            configs = json.loads((extension / "examples/launch.json").read_text())["configurations"]
+        else:
+            command.append(str(ROOT))
+            configs = json.loads((extension / "examples/debug.json").read_text())
+        configs[0]["runtime"] = backend
+        return command, configs
     files = json.loads(subprocess.check_output([
         cli, "dap", "setup", editor, "--resource", "web", *MANIFEST,
         "--runtime", backend, "--print"
@@ -177,11 +199,13 @@ async def check(cli, attach, runtime, editor, backend):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, default=ROOT / "target/debug/tanzanite")
+    parser.add_argument("--extension", action="store_true")
     parser.add_argument("--attach", action="store_true")
     parser.add_argument("--editor", choices=["vscode", "zed"], default="vscode")
     parser.add_argument("--runtime", choices=["rust", "microsoft"], default="rust")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        asyncio.run(asyncio.wait_for(check(options.cli.resolve(), options.attach,
+        cli = None if options.extension else options.cli.resolve()
+        asyncio.run(asyncio.wait_for(check(cli, options.attach,
                                            Path(temp).resolve(), options.editor, options.runtime), 240))
     print("DAP smoke test passed")

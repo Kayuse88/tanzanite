@@ -164,6 +164,7 @@ impl ResourceBuilder {
         })?;
         Ok(self
             .add_process(name, python)
+            .debug_language("python")
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg("-u")
@@ -190,6 +191,7 @@ impl ResourceBuilder {
         );
         Ok(self
             .add_process(name, python)
+            .debug_language("python")
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg("-u")

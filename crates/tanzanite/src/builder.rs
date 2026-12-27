@@ -24,9 +24,12 @@ pub struct ResourceBuilder {
 }
 
 #[derive(Default)]
-struct AppDraft {
-    model: AppModel,
-    preparations: BTreeMap<String, ProcessPreparation>,
+pub(crate) struct AppDraft {
+    pub(crate) model: AppModel,
+    pub(crate) preparations: BTreeMap<String, ProcessPreparation>,
+    // Keep integration hints out of the public model and out of workload environments.
+    #[cfg(feature = "host")]
+    pub(crate) debug_languages: BTreeMap<String, &'static str>,
     // A scheme override can precede the declaration of its endpoint.
     pending_schemes: BTreeMap<(ResourceId, String), String>,
 }
@@ -188,11 +191,14 @@ impl ResourceBuilder {
 
     /// Return the model and pending builds. Call [`Self::validate`] before running them.
     pub fn into_parts(self) -> (AppModel, BTreeMap<String, ProcessPreparation>) {
-        let draft = self
-            .draft
-            .into_inner()
-            .expect("resource builder lock poisoned");
+        let draft = self.into_draft();
         (draft.model, draft.preparations)
+    }
+
+    pub(crate) fn into_draft(self) -> AppDraft {
+        self.draft
+            .into_inner()
+            .expect("resource builder lock poisoned")
     }
 }
 
@@ -245,6 +251,14 @@ impl<K> From<&Resource<'_, K>> for ServiceReference {
 }
 
 impl Resource<'_, Process> {
+    #[cfg(any(feature = "rust", feature = "javascript", feature = "python"))]
+    pub(crate) fn debug_language(self, language: &'static str) -> Self {
+        let mut draft = self.builder.draft();
+        let name = draft.model.resources[self.id.0].name.clone();
+        draft.debug_languages.insert(name, language);
+        self
+    }
+
     /// Accept individual lines on stdin from the authenticated console.
     /// Available for a single long-running process on Unix.
     pub fn interactive(self) -> Self {

@@ -106,14 +106,12 @@ Starting or restarting a container may recreate it. Use a [named volume or bind 
 
 ## Debug in Zed or VS Code
 
-Use [LLDB DAP](https://lldb.llvm.org/use/lldbdap.html) to launch the Rust Host or attach to a running native service by name. From a project created with `tanzanite new`, run the command for your editor.
+The [editor extensions](editors/README.md) launch the Rust Host with Cargo and LLDB and attach to running native services by name. They use the Host's authenticated debug API directly, so you can start the Host with `cargo run` and debug without installing the Tanzanite CLI.
 
-```sh
-tanzanite dap setup zed --resource web --runtime rust
-tanzanite dap setup vscode --resource web --runtime rust
-```
+- In **VS Code**, choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
+- In **Zed**, use the **Tanzanite** adapter in [debug.json](editors/examples/debug.json) and run **debugger: start**.
 
-Choose **Tanzanite: Launch Host** to debug startup or **Tanzanite: Attach to web** once the service is running. Add `--print` to review the settings or merge them into existing files. See the [debugging guide](docs/debugging.md) for prerequisites, the Hello HTTP walkthrough, replicas and troubleshooting.
+See the [debugging guide](docs/debugging.md) for installation, the Hello HTTP walkthrough, replicas and the optional CLI adapter.
 
 ## Local dashboard
 

@@ -212,6 +212,7 @@ impl ResourceBuilder {
         let (program, cwd, args) = workspace.into().command(&name, task.into())?;
         let resource = self
             .add_process(name, program)
+            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable);
         // This exact lowercase spelling is on Turbo's strict-mode passthrough list.
         resource

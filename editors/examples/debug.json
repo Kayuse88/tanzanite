@@ -1,0 +1,20 @@
+[
+  {
+    "adapter": "Tanzanite",
+    "label": "Launch Hello HTTP",
+    "request": "launch",
+    "manifestPath": "examples/hello-http/Cargo.toml",
+    "runtime": "rust"
+  },
+  {
+    "adapter": "Tanzanite",
+    "label": "Attach to Host",
+    "request": "attach"
+  },
+  {
+    "adapter": "Tanzanite",
+    "label": "Attach to web",
+    "request": "attach",
+    "resource": "web"
+  }
+]

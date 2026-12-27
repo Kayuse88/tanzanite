@@ -1,78 +1,101 @@
 # Debug a Host or service in Zed and VS Code
 
-Use **Launch Host** to step through your Rust Host from startup. Use **Attach to web** to stop inside a running HTTP service without copying its PID. Each editor session starts a separate `tanzanite dap` process. It speaks the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview) over stdin and stdout and delegates source debugging to [LLVM’s lldb-dap](https://lldb.llvm.org/use/lldbdap.html).
+The [Tanzanite extensions](../editors/README.md) can launch a Rust Host from source or attach to a running Host, native service or replica. Both editors run the same [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/overview) adapter over standard input and output. The adapter builds with Cargo, asks the Host for live targets and delegates breakpoints, stepping and variable inspection to [LLVM's lldb-dap](https://lldb.llvm.org/use/lldbdap.html).
 
-## Try Hello HTTP from this checkout
+## Install the extensions from this checkout
 
-Install Rust, Cargo and LLVM’s `lldb-dap`. Check `lldb-dap --version` or, on macOS with Xcode, `xcrun lldb-dap --version`. The CLI looks for `lldb-dap` on PATH and falls back to `xcrun lldb-dap` on macOS. To select a specific executable, pass `--adapter /absolute/path/to/lldb-dap` to setup or set `TANZANITE_LLDB_DAP` in the editor’s environment.
+Install Rust, Cargo and LLVM's `lldb-dap`. Check `lldb-dap --version` or, on macOS with Xcode, `xcrun lldb-dap --version`. For a custom LLVM location, set `lldbPath` in a profile or `TANZANITE_LLDB_DAP` in the editor environment. Rebuild the Host with the SDK from this checkout to use attach. The published 0.5.1 SDK predates the debug target endpoint.
 
-Open the repository root in your editor. Choose one of the commands below. Cargo builds the CLI first and setup records its absolute path in your local settings. The published 0.5.1 CLI predates this command.
-
-### VS Code
-
-Install the [LLVM LLDB DAP extension](https://marketplace.visualstudio.com/items?itemName=llvm-vs-code-extensions.lldb-dap). Use a version that supports `debugAdapterExecutable` and `debugAdapterArgs` in launch configurations. Leave `lldb-dap.serverMode` off.
-
-```sh
-cargo run -p tanzanite-cli -- dap setup vscode --manifest-path examples/hello-http/Cargo.toml --runtime rust --resource web
-```
-
-Choose a Tanzanite profile in **Run and Debug** and press F5. The profiles in `.vscode/launch.json` run the CLI as the adapter for these sessions only.
-
-### Zed
-
-```sh
-cargo run -p tanzanite-cli -- dap setup zed --manifest-path examples/hello-http/Cargo.toml --runtime rust --resource web
-```
-
-Run **debugger: start** and select a Tanzanite profile. Zed reads the profiles from `.zed/debug.json`. The [adapter override](https://zed.dev/docs/debugger#customizing-debug-adapters) in `.zed/settings.json` routes **all CodeLLDB profiles in this project** through the CLI. Ordinary launch and attach targets pass through to LLVM. CodeLLDB-specific options can behave differently with LLVM.
-
-### Existing editor settings
-
-Setup refuses to replace an existing file. Append `--print` to either command to print JSON grouped by destination filename. Copy the relevant entries into your existing configuration. Keep machine-specific paths local and update them if you move the checkout or CLI.
-
-## Set breakpoints
-
-1. Set a breakpoint on `host.add_rust_app` in [the Host](../examples/hello-http/src/main.rs). Start **Tanzanite: Launch Host**. The CLI builds the selected binary with Cargo and sets the working directory to its package directory.
-2. Inspect the stack and locals, then continue. The Host builds and starts `web`. Wait for **Application ready**. The dashboard stays available without opening a browser automatically.
-3. Set a breakpoint on `println!("GET /")` in [the web handler](../examples/hello-http/web/src/main.rs). Leave the Host running and start a second debug session with **Tanzanite: Attach to web**.
-4. Run `cargo run -p tanzanite-cli -- ps --manifest-path examples/hello-http/Cargo.toml`. Send a request to the displayed HTTP endpoint, for example `curl http://127.0.0.1:51342/`. Continue from the breakpoint to finish the request.
-5. Disconnect the web debugger first. The service keeps running. Stop the launch session to request normal Host shutdown and resource cleanup.
-
-If you already started the project with `tanzanite run`, use **Tanzanite: Attach to Host** or attach to the service directly. Disconnecting from an attached process leaves it running. The original terminal still owns shutdown.
-
-## Configure another project
-
-From a project with a Host, use a CLI built from this checkout. Repeat `--resource` for each native service or replica you want to debug.
-
-```sh
-tanzanite dap setup vscode --resource api --resource worker-1 --runtime rust
-```
-
-Use `zed` for Zed. The CLI discovers the Host manifest just as it does for `tanzanite run`. Use `--manifest-path` for multiple Hosts or `--bin` to choose the Host binary. Omit `--runtime` to respect the project and environment defaults, or pass `--runtime microsoft` for Microsoft DCP.
-
-| DAP request | Profile program | Target |
+| Editor | Install | Hello HTTP profiles for the repository root |
 | --- | --- | --- |
-| `launch` | `tanzanite:host` | A new Host built from the selected manifest |
-| `attach` | `tanzanite:host` | The Host of an active session |
-| `attach` | `tanzanite:resource:api` | The current process for `api` |
-| `attach` | `tanzanite:resource:worker-1` | One specific replica of `worker` |
+| VS Code | In `editors/`, run `npx --yes @vscode/vsce@3 package --no-dependencies` and choose **Extensions → Install from VSIX…**. | Merge [launch.json](../editors/examples/launch.json) into `.vscode/launch.json`. |
+| Zed | Run **zed: install dev extension** and choose [editors/](../editors/). Zed builds the extension using Rust's `wasm32-wasip2` target. | Merge [debug.json](../editors/examples/debug.json) into `.zed/debug.json`. |
 
-The CLI looks up targets through the authenticated Host control API. It works with the dashboard disabled. If several sessions match, add `"--run", "<run-id>"` to the attach adapter arguments. In VS Code these are `debugAdapterArgs`. In Zed they are `dap.CodeLLDB.args`, shared across the project, so remove the run selector before launching another Host.
+VS Code uses its bundled Node runtime. Zed uses its managed Node runtime or `node` on PATH. No global adapter override, Tanzanite CLI or separate LLDB editor plug-in is required. If you previously ran `tanzanite dap setup zed`, you can remove the CLI's `dap.CodeLLDB` override from `.zed/settings.json` once you migrate your profiles.
+
+## Step through Hello HTTP
+
+1. Open the repository root. Set a breakpoint on `host.add_rust_app` in [the Host](../examples/hello-http/src/main.rs). Select **Launch Hello HTTP** from **Run and Debug** in VS Code or **debugger: start** in Zed.
+2. Inspect the stack and locals. Continue and wait for **Application ready**. The Host builds and starts the web service. Open the dashboard link printed by the Host and find the HTTP endpoint of `web`. Keep the dashboard link private.
+3. Set a breakpoint on `println!("GET /")` in [the HTTP handler](../examples/hello-http/web/src/main.rs). Keep the Host running and start a second debug session with **Attach to web**. In VS Code you can also run **Tanzanite: Attach to Running Target** and pick `web`.
+4. Visit the service's HTTP endpoint or request it with curl. After the handler stops, inspect the request and continue. The response should read `Hello from Tanzanite!`.
+5. Disconnect the service debugger and reload the page. The service should still answer. Stop the launch session to request normal Host shutdown, including its resources.
+
+To debug a Host you started separately, run `TANZANITE_RUNTIME=rust cargo run -p hello-http` from the repository root, then use **Attach to Host** or **Attach to web**. Disconnecting leaves the original Host in control. Use Ctrl+C in the original terminal to stop it.
+
+## Configure a project
+
+Use `"type": "tanzanite"` in VS Code or `"adapter": "Tanzanite"` in Zed. Both extensions accept the following fields.
+
+| Field | Applies to | Meaning |
+| --- | --- | --- |
+| `request` | Both | `launch` builds and starts a Host. `attach` connects to an existing target. |
+| `manifestPath` | Both | Path to a Cargo.toml relative to the opened folder or absolute. Set it to the specific Host package in a workspace with multiple Hosts. |
+| `lldbPath`, `stopOnEntry` | Both | Choose the LLVM executable and optionally break immediately. |
+| `bin`, `args`, `env` | Launch | Choose a binary, pass string arguments and supply Host environment variables. |
+| `runtime` | Launch | Select `rust` or `microsoft`. Omit it to use the Host and environment defaults. |
+| `resource` | Attach | Omit for the Host. Use an exact process or replica name, such as `web` or `worker-1`. |
+| `runId` | Attach | Select the run ID printed by the Host if several sessions share the same Cargo workspace. |
+
+Automatic discovery checks `host/Cargo.toml`, `apphost/Cargo.toml` and `Cargo.toml`. Launch builds package binaries and uses the executable path reported by Cargo. The working directory is the Host package directory. The default `TANZANITE_DASHBOARD_OPEN=0` keeps the dashboard from opening a browser. VS Code also accepts `tanzanite.manifestPath` and `tanzanite.lldbPath` as folder settings.
+
+## Host debug target API
+
+The Host publishes a private session descriptor in its [runtime directory](../crates/tanzanite/src/session.rs) under `sessions/<run-id>.json`. The editor matches the Cargo workspace, connects to the loopback control listener and uses the session's bearer token for `GET /v1/debug/targets`. This works with the dashboard disabled. Keep the descriptor private. The editor never needs a token or PID in the launch configuration.
+
+A running Host with one service returns a snapshot like this.
+
+```json
+{
+  "version": 1,
+  "run_id": "13a4e929-6654-42f5-bf00-3876d9e12ece",
+  "targets": [
+    { "kind": "host", "name": "host", "pid": 4200, "language": "rust", "program": "hello-http" },
+    { "kind": "process", "name": "web", "resource": "web", "pid": 4201, "language": "rust", "program": "hello-web" }
+  ]
+}
+```
+
+`program` is a display name. A replica's `name` identifies its instance and `resource` identifies its group. The Host reports local running process IDs, including running tasks, and drops stale PIDs during lifecycle changes. Attach resolves the PID again after selection. The response excludes arguments, paths, environment values, tokens and container PIDs.
 
 ## Troubleshooting
 
-- **No active session** — Start the Host, continue past startup breakpoints, and run `tanzanite ps --json` from the same workspace. A paused Host may be unable to answer a session lookup.
-- **Multiple replicas** — Choose a specific instance from `replica_pids` in `tanzanite ps --json`. The Host must include the replica PID support in this checkout. After a service restarts, attach again to resolve the new PID.
-- **Attach denied** — The operating system must allow LLDB to debug the selected local process. On systems with restricted process attachment, use **Launch Host** for Host debugging.
-- **Unresolved breakpoint** — Check that the target has debug symbols and that the source matches the local binary. A Host and its services are separate processes. Use a separate debugger session for each one.
-- **Unsupported target** — This integration targets native code, including Rust. Containers, startup tasks and replica groups cannot be attached as local services. For Python or JavaScript source debugging, use the corresponding language debugger. Attaching LLDB to an interpreter or a package runner debugs that executable.
+- **No active Host** — Continue past startup breakpoints. Check that the editor and Host share a Cargo workspace and runtime directory. If you set `TANZANITE_RUNTIME_DIR`, set the same absolute path in both environments before starting the editor and Host. A paused Host may be unable to answer discovery requests.
+- **Multiple instances** — Select a run and a specific replica. After a restart, attach again to resolve the new PID.
+- **Attach denied** — The OS must permit LLDB to attach to that local process. Launch the Host under the debugger if attachment is restricted.
+- **Unresolved breakpoint** — Confirm that the binary has debug symbols and matches the source. The Host and service run in separate processes.
+- **Language support** — The extensions debug Rust and native binaries. JavaScript and Python integrations report language hints in the API and require their respective source debuggers. A generic `add_process` target is treated as native, so LLDB on a script runner inspects the runner itself.
 
-## Verify the adapter
+## Optional CLI adapter
 
-From the repository root, build the CLI and run the smoke test. It uses the generated profiles and a real LLDB backend without opening an editor. The optional `--attach` step sends an HTTP request, checks a second breakpoint, then confirms that the service still answers after detach.
+Existing CLI-based profiles still work. From this checkout, use the commands below to generate them. Append `--print` to review or merge entries with existing settings. The published 0.5.1 CLI predates these commands.
 
 ```sh
-cargo build --locked -p tanzanite-cli
-python3 scripts/check_dap.py --editor zed --attach
-python3 scripts/check_dap.py --editor vscode --attach
+cargo run -p tanzanite-cli -- dap setup vscode --manifest-path examples/hello-http/Cargo.toml --runtime rust --resource web
+cargo run -p tanzanite-cli -- dap setup zed --manifest-path examples/hello-http/Cargo.toml --runtime rust --resource web
 ```
+
+The VS Code CLI profile requires the [LLVM LLDB DAP extension](https://marketplace.visualstudio.com/items?itemName=llvm-vs-code-extensions.lldb-dap) with `debugAdapterExecutable` and `debugAdapterArgs` support and server mode off. The Zed CLI profile overrides CodeLLDB for the worktree. The CLI forwards ordinary LLDB targets and resolves `tanzanite:host` or `tanzanite:resource:NAME`. Use `--run <id>` in the adapter arguments for a specific session. Remove that selector before launching another Host.
+
+## Verification
+
+From the repository root, exercise the extension profiles with real LLDB. The smoke test checks breakpoints, stack frames and locals in the Host and service, then verifies detach and shutdown. Use `--runtime microsoft` to check Microsoft DCP.
+
+```sh
+node --test editors/test/adapter.test.cjs
+cargo test --locked --manifest-path editors/Cargo.toml
+cargo build --locked --manifest-path editors/Cargo.toml --release --target wasm32-wasip2
+python3 scripts/check_dap.py --extension --editor zed --attach
+python3 scripts/check_dap.py --extension --editor vscode --attach
+```
+
+The [VS Code integration test](../editors/test/extension.test.cjs) runs inside a separate editor profile. On macOS or Linux, run it with the VS Code `code` command.
+
+```sh
+profile=$(mktemp -d)
+TANZANITE_RUNTIME_DIR="$profile/run" code --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
+  --disable-extensions --extensionDevelopmentPath="$PWD/editors" \
+  --extensionTestsPath="$PWD/editors/test/extension.test.cjs" "$PWD/examples/hello-http"
+```
+
+For the CLI path, run `cargo build --locked -p tanzanite-cli` and omit `--extension` from the Python commands.
