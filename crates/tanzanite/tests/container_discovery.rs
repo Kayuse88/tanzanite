@@ -1,5 +1,5 @@
-//! Requires a pinned DCP with dcptun_c and a local redis:7 image. Set
-//! TANZANITE_TEST_ENGINE to the CLI for the engine DCP uses (default docker).
+//! Requires a local redis:7 image. Set
+//! TANZANITE_TEST_ENGINE to the CLI for the engine the Host uses (default docker).
 //! Set TANZANITE_TUNNEL_BASE_IMAGE=redis:7 for an offline tunnel build.
 use std::{env, process::Stdio, time::Duration};
 
@@ -134,7 +134,7 @@ async fn verify(id: &str) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires DCP, a running container engine and redis:7"]
+#[ignore = "requires a running container engine and redis:7"]
 async fn container_resolves_container_and_host_endpoints() -> Result<()> {
     match env::var(ROLE).as_deref() {
         Ok("host") => return run_host().await,
@@ -173,10 +173,10 @@ async fn container_resolves_container_and_host_endpoints() -> Result<()> {
     .await;
     // Closing the parent pipe lets the Host remove its session network and workloads.
     drop(pipe);
-    // Allow DCP its own cleanup and shutdown deadlines before killing the Host.
+    // Allow the runtime its own cleanup and shutdown deadlines before killing the Host.
     let status = timeout(Duration::from_secs(270), host.wait())
         .await
-        .context("timed out waiting for DCP cleanup")??;
+        .context("timed out waiting for runtime cleanup")??;
     result.context("timed out checking container discovery")??;
     ensure!(status.success(), "Host exited with {status}");
     Ok(())

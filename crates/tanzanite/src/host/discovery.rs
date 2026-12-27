@@ -1,5 +1,5 @@
 //! Materialize references using the network visible to each consumer.
-//! DCP Services and tunnel ports belong to the run, not to an individual PID.
+//! Service addresses and tunnel ports last for the entire run.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -9,9 +9,9 @@ use crate::{
 use anyhow::{Context, Result};
 use uuid::Uuid;
 
-use crate::host::dcp::{network, DcpClient};
 use crate::host::observe::Observation;
 use crate::host::parameters::Parameters;
+use crate::host::{backend::Client, dcp::network};
 
 #[derive(Default)]
 pub(crate) struct Discovery {
@@ -26,7 +26,7 @@ impl Discovery {
     pub(crate) async fn provision(
         &mut self,
         model: &AppModel,
-        client: &DcpClient,
+        client: &Client,
         observed: &Observation,
         run_id: Uuid,
         host: &Path,
@@ -157,7 +157,7 @@ impl Discovery {
                 let port = self
                     .tunnels
                     .get(&service)
-                    .with_context(|| format!("missing DCP tunnel for '{service}'"))?;
+                    .with_context(|| format!("missing runtime tunnel for '{service}'"))?;
                 (network::HOST_ALIAS.to_owned(), *port)
             }
         };
@@ -166,7 +166,7 @@ impl Discovery {
 }
 
 /// In-process fixtures and child processes use exactly the same endpoint
-/// projection. Return None until DCP has published every required address.
+/// projection. Return None until the runtime has published every required address.
 pub(crate) fn local_value(
     value: &EnvValue,
     model: &AppModel,
@@ -335,9 +335,9 @@ mod tests {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP, Docker and redis:7"]
+#[ignore = "requires Docker and redis:7"]
 async fn container_otel_tunnel_reaches_the_collector() -> Result<()> {
-    use crate::host::dcp::{ContainerRequest, DcpSession};
+    use crate::host::{backend::Session, dcp::ContainerRequest};
     use std::{sync::Arc, time::Duration};
     use tokio::time::timeout;
     let host = crate::Host::new();
@@ -352,16 +352,19 @@ cat <&3
     let model = host.build()?.model().clone();
     let temp = tempfile::tempdir()?;
     let parameters = Parameters::default();
-    let mut session = DcpSession::start_cancelable(
+    let observed = Arc::new(Observation::default());
+    let parameters = Arc::new(parameters);
+    let mut session = Session::start(
+        crate::Runtime::from_env()?.unwrap_or_default(),
         &temp.path().join("dcp"),
-        true,
+        &model,
         &parameters,
-        std::future::pending(),
+        &observed,
+        &tokio_util::sync::CancellationToken::new(),
     )
     .await?;
     let client = session.client();
-    let observed = Arc::new(Observation::default());
-    let watches = observed.start(&client, &model);
+    let watches = client.watch(&observed, &model);
     let result = timeout(Duration::from_secs(45), async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;

@@ -43,7 +43,7 @@ pub(crate) fn terminal(state: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct Observation {
-    // Each resource kind has exactly one writer, which replaces its full snapshot
+    // Microsoft DCP uses one watch per kind, replacing the full snapshot
     // after a disconnect before applying further watch events.
     objects: RwLock<BTreeMap<Kind, BTreeMap<String, Value>>>,
     health: RwLock<BTreeMap<String, HealthSnapshot>>,
@@ -131,8 +131,41 @@ impl Observation {
         Ok(())
     }
 
+    // In-process events use the same snapshot shape as a Microsoft DCP watch.
+    // Publish a workload and all of its backend assignments in one write.
+    pub(super) fn update_local(
+        &self,
+        kind: Kind,
+        name: &str,
+        object: Option<Value>,
+        endpoints: &[(String, SocketAddr)],
+    ) {
+        let mut objects = self.objects.write().unwrap();
+        let workloads = objects.entry(kind).or_default();
+        if let Some(object) = object {
+            workloads.insert(name.to_owned(), object);
+        } else {
+            workloads.remove(name);
+        }
+        if matches!(kind, Kind::Executable | Kind::Container) {
+            let routes = objects.entry(Kind::Endpoint).or_default();
+            routes.retain(|_, obj| obj["metadata"]["ownerReferences"][0]["name"] != name);
+            for (service, addr) in endpoints {
+                routes.insert(
+                    format!("{name}/{service}"),
+                    serde_json::json!({
+                        "metadata":{"ownerReferences":[{"name":name}]},
+                        "spec":{"serviceName":service,"address":addr.ip(),"port":addr.port()}
+                    }),
+                );
+            }
+        }
+        drop(objects);
+        self.changed.notify_waiters();
+    }
+
     pub(crate) async fn change_or_tick(&self) {
-        // TCP readiness can change without a DCP object changing.
+        // TCP readiness can change without a workload state change.
         let _ = tokio::time::timeout(Duration::from_millis(200), self.changed.notified()).await;
     }
 

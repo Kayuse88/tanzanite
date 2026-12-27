@@ -38,7 +38,7 @@ impl Redactor {
     /// Keep only a suffix that could still complete a match. Retain the number
     /// of bytes already hidden by a match that covers part of that suffix.
     /// Testing every start position also masks overlapping secrets in full.
-    fn scan(&self, bytes: &[u8], eof: bool, covered: &mut usize) -> (Vec<u8>, usize) {
+    pub(crate) fn scan(&self, bytes: &[u8], eof: bool, covered: &mut usize) -> (Vec<u8>, usize) {
         let mut output = Vec::with_capacity(bytes.len());
         for (offset, &byte) in bytes.iter().enumerate() {
             let tail = &bytes[offset..];

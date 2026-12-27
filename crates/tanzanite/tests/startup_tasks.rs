@@ -1,4 +1,4 @@
-//! Run with TANZANITE_DCP_PATH pointing to the bundled DCP and --ignored.
+//! Run with --ignored. Set TANZANITE_RUNTIME=rust to run without Microsoft DCP.
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -26,7 +26,7 @@ fn add_step(app: &Host, cwd: &Path, name: &str, startup: bool) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP binary and local sockets"]
+#[ignore = "starts a Host and opens local sockets"]
 async fn runs_tasks_in_order_and_stops_after_failure() -> Result<()> {
     if let Ok(step) = std::env::var(STEP) {
         let mut trace = OpenOptions::new().create(true).append(true).open("steps")?;

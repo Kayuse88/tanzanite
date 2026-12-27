@@ -3,7 +3,7 @@ use std::time::Duration;
 use tanzanite_testing::{Host, TestApp};
 
 #[tokio::test]
-#[ignore = "requires DCP, Docker and the official Redis, PostgreSQL and MySQL images"]
+#[ignore = "requires Docker and the official Redis, PostgreSQL and MySQL images"]
 async fn databases_and_dockerfile() -> Result<()> {
     let context = tempfile::tempdir()?;
     std::fs::write(
@@ -111,7 +111,7 @@ mysql -u root -h sql.dev.internal inventory -e 'SELECT 1' && mysql -u root -h sq
 }
 
 #[tokio::test]
-#[ignore = "requires DCP, Docker and caddy:2-alpine"]
+#[ignore = "requires Docker and caddy:2-alpine"]
 async fn non_root_https_container_reads_its_session_certificates() -> Result<()> {
     let context = tempfile::tempdir()?;
     std::fs::write(

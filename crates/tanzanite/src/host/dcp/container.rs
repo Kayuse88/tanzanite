@@ -9,8 +9,9 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::client::{env_vars, literal};
-use super::{network, DcpClient, Kind};
+use super::client::literal;
+use super::{network, Kind};
+use crate::host::backend::Client;
 
 /// The Host passes its canonical package directory. Keep the engine name stable
 /// across runs and distinguish identically named resources in other projects.
@@ -141,6 +142,12 @@ impl ContainerRequest {
             .into_iter()
             .map(|p| json!({"containerPort":p,"hostIP":"127.0.0.1","protocol":"TCP"}))
             .collect();
+        let env_vars = |pairs: &[(String, String)]| {
+            pairs
+                .iter()
+                .map(|(name, value)| json!({"name": name, "value": value}))
+                .collect::<Vec<_>>()
+        };
         let mut spec = json!({"image":image, "ports":bindings, "env":env_vars(env)});
         if let Some(build) = &options.build {
             let context = host
@@ -174,8 +181,7 @@ impl ContainerRequest {
             spec["command"] = json!(entrypoint);
         }
         if !options.args.is_empty() {
-            spec["args"] =
-                Value::Array(options.args.iter().map(|arg| json!(literal(arg))).collect());
+            spec["args"] = json!(options.args);
         }
         if !options.mounts.is_empty() {
             spec["volumeMounts"] = Value::Array(
@@ -193,10 +199,43 @@ impl ContainerRequest {
         Ok(Self { producers, spec })
     }
 
-    pub(crate) async fn register(self, client: &DcpClient, instance: &str) -> Result<()> {
-        client
-            .create(Kind::Container, instance, &self.producers, self.spec)
-            .await
+    // Only Microsoft's DCP evaluates Go templates. Keep the shared request
+    // literal so Docker receives the original bytes when using the Rust runtime.
+    fn microsoft_spec(mut spec: Value) -> Value {
+        for path in ["/env", "/build/args", "/args"] {
+            if let Some(items) = spec.pointer_mut(path).and_then(Value::as_array_mut) {
+                for item in items {
+                    let value = if path == "/args" {
+                        item
+                    } else {
+                        &mut item["value"]
+                    };
+                    if let Some(text) = value.as_str() {
+                        *value = Value::String(literal(text));
+                    }
+                }
+            }
+        }
+        spec
+    }
+
+    pub(crate) async fn register(self, client: &Client, instance: &str) -> Result<()> {
+        match client {
+            Client::Microsoft(dcp) => {
+                dcp.create(
+                    Kind::Container,
+                    instance,
+                    &self.producers,
+                    Self::microsoft_spec(self.spec),
+                )
+                .await
+            }
+            Client::Rust(native) => {
+                native
+                    .create_container(instance, &self.producers, &self.spec)
+                    .await
+            }
+        }
     }
 }
 
@@ -302,8 +341,9 @@ mod tests {
             config.canonicalize().unwrap()
         );
         assert_eq!(request.spec["command"], "/bin/sh");
+        assert_eq!(request.spec["args"], json!(["-c", "echo {{.Name}}"]));
         assert_eq!(
-            request.spec["args"],
+            ContainerRequest::microsoft_spec(request.spec)["args"],
             json!(["-c", literal("echo {{.Name}}")])
         );
     }

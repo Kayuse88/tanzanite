@@ -2,7 +2,7 @@
 name = "tanzanite"
 version.workspace = true
 edition.workspace = true
-description = "Declare, run and observe distributed applications with Tanzanite and Microsoft DCP"
+description = "Declare, run and observe distributed applications with the built-in Rust runtime or Microsoft DCP"
 license.workspace = true
 repository.workspace = true
 readme.workspace = true

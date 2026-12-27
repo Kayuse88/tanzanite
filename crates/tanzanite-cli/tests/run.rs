@@ -55,6 +55,68 @@ fn assert_exit(output: Output, code: i32) {
 }
 
 #[test]
+fn runtime_selection_prioritizes_flag_then_environment_then_the_host() {
+    let dir = workspace(&["host"]);
+    write_package(
+        dir.path(),
+        "host",
+        "host",
+        "",
+        "main.rs",
+        r#"
+fn main() {
+    let runtime = std::env::var("TANZANITE_RUNTIME").unwrap_or_else(|_| "builder".into());
+    let path = std::env::var_os("TANZANITE_DCP_PATH").is_some();
+    assert!(std::env::var_os("TANZANITE_BUNDLED_CLI").is_none());
+    println!("{runtime} {path}");
+}
+"#,
+    );
+    for (args, inherited, expected) in [
+        (vec![], None, "builder true"),
+        (vec![], Some("rust"), "rust false"),
+        (vec!["--runtime", "rust"], Some("invalid"), "rust false"),
+        (
+            vec!["--runtime", "microsoft"],
+            Some("rust"),
+            "microsoft true",
+        ),
+        (vec!["--runtime", "native"], None, "rust false"),
+        (vec!["--runtime", "go"], None, "microsoft true"),
+    ] {
+        let mut command = run_command(dir.path(), &args);
+        command
+            .env_remove("TANZANITE_RUNTIME")
+            .env("TANZANITE_BUNDLED_CLI", "stale")
+            .env("TANZANITE_DCP_PATH", dir.path().join("missing-dcp"));
+        if let Some(runtime) = inherited {
+            command.env("TANZANITE_RUNTIME", runtime);
+        }
+        let output = command.output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
+        assert_exit(output, 0);
+    }
+}
+
+#[test]
+fn invalid_runtime_fails_before_build_or_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    for action in ["run", "doctor"] {
+        let cli = || {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_tanzanite"));
+            command.current_dir(dir.path()).arg(action);
+            command
+        };
+        let output = cli().args(["--runtime", "invalid"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--runtime"));
+        assert_exit(output, 2);
+        let output = cli().env("TANZANITE_RUNTIME", "invalid").output().unwrap();
+        assert!(String::from_utf8_lossy(&output.stderr).contains("TANZANITE_RUNTIME"));
+        assert_exit(output, 1);
+    }
+}
+
+#[test]
 fn rejects_conflicting_dashboard_flags() {
     let dir = tempfile::tempdir().unwrap();
     for flag in ["--no-dashboard", "--no-open"] {

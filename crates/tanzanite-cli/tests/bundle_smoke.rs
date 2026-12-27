@@ -125,6 +125,8 @@ impl Fixture {
             .env("TANZANITE_RUNTIME_DIR", &self.runtime)
             .env("TANZANITE_DASHBOARD_OPEN", "0")
             .env("TANZANITE_CACHE_DIR", &self.cache)
+            .env_remove("TANZANITE_RUNTIME")
+            .env_remove("TEST_RUST_BUILDER")
             .env_remove("TANZANITE_DCP_PATH")
             .env_remove("TANZANITE_DCP_BUNDLE")
             .env("PATH", &self.offline_path)
@@ -258,10 +260,13 @@ impl Fixture {
         Ok(())
     }
 
-    async fn run_session(&self, cli: &Path) -> Result<PathBuf> {
+    async fn run_session(&self, cli: &Path, rust_builder: bool) -> Result<Option<PathBuf>> {
         let log_file = self.project.join("session.log");
         let log = File::create(&log_file)?;
         let mut command = self.command(cli);
+        if rust_builder {
+            command.env("TEST_RUST_BUILDER", "1");
+        }
         #[cfg(windows)]
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
         let mut child = command
@@ -298,9 +303,24 @@ impl Fixture {
             )));
         }
         let observed = self.project.join("observed-dcp.txt");
-        let dcp = fs::read_to_string(&observed)?;
+        if rust_builder {
+            ensure!(
+                !observed.exists(),
+                "Rust runtime passed a DCP path to the worker"
+            );
+            ensure!(
+                !self.cache.join("dcp").exists(),
+                "Rust runtime extracted DCP"
+            );
+            return Ok(None);
+        }
+        let dcp = PathBuf::from(fs::read_to_string(&observed)?);
         fs::remove_file(observed)?;
-        Ok(PathBuf::from(dcp))
+        ensure!(
+            dcp.canonicalize()?.starts_with(self.cache.canonicalize()?),
+            "worker did not use bundled DCP"
+        );
+        Ok(Some(dcp))
     }
 }
 
@@ -341,10 +361,15 @@ async fn relocated_cli_reuses_bundled_dcp_offline() -> Result<()> {
     };
     build_fixture(&fixture.project).await?;
     let cli = extract_cli(&archive, dir.path())?;
-    let dcp = fixture
-        .run_session(&cli)
+    fixture
+        .run_session(&cli, true)
         .await
-        .context("initial CLI launch")?;
+        .context("Rust Host builder launch")?;
+    let dcp = fixture
+        .run_session(&cli, false)
+        .await
+        .context("initial CLI launch")?
+        .context("initial launch missing DCP")?;
     ensure!(
         dcp.ends_with(&dcp_name) && dcp.with_file_name("dcptun_c").is_file(),
         "incomplete DCP payload at {}",
@@ -373,9 +398,10 @@ async fn relocated_cli_reuses_bundled_dcp_offline() -> Result<()> {
     let moved = moved_dir.join(cli.file_name().unwrap());
     fs::rename(cli, &moved)?;
     let reused = fixture
-        .run_session(&moved)
+        .run_session(&moved, false)
         .await
-        .context("relocated CLI launch")?;
+        .context("relocated CLI launch")?
+        .context("relocated launch missing DCP")?;
     let after = reused.metadata()?;
     assert_eq!(dcp, reused, "relocated CLI selected a different DCP");
     assert_eq!(

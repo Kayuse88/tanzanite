@@ -10,6 +10,7 @@ use std::process::{ExitStatus, Stdio};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use tanzanite::Runtime;
 use tokio::process::Command;
 
 #[derive(Parser)]
@@ -47,8 +48,11 @@ enum Action {
         #[arg(long)]
         sdk_path: Option<PathBuf>,
     },
-    /// Check local toolchains, DCP and the container runtime
-    Doctor,
+    /// Check toolchains, the selected runtime and local container engines
+    Doctor(RuntimeOptions),
+    /// Materialize the packaged CLI's DCP on request from a Microsoft runtime Host
+    #[command(hide = true)]
+    ResolveBundledDcp,
     /// Export a Compose project without starting resources
     Publish(tools::PublishOptions),
     /// Export and start the Compose project
@@ -77,7 +81,7 @@ enum Action {
         target: ResourceTarget,
         line: String,
     },
-    /// Build the Host package and run a local DCP session
+    /// Build the Host package and start a local session
     Run(RunOptions),
     /// Show resource state, process IDs and allocated endpoints
     Ps {
@@ -121,7 +125,25 @@ struct ResourceTarget {
 }
 
 #[derive(Args)]
+struct RuntimeOptions {
+    /// Select the built-in Rust runtime or Microsoft DCP. Overrides TANZANITE_RUNTIME.
+    #[arg(long, value_name = "rust|microsoft")]
+    runtime: Option<Runtime>,
+}
+
+impl RuntimeOptions {
+    fn selected(&self) -> Result<Option<Runtime>> {
+        match self.runtime {
+            Some(runtime) => Ok(Some(runtime)),
+            None => Runtime::from_env(),
+        }
+    }
+}
+
+#[derive(Args)]
 struct RunOptions {
+    #[command(flatten)]
+    runtime: RuntimeOptions,
     /// Host binary target (defaults to the package's default-run)
     #[arg(long)]
     bin: Option<String>,
@@ -182,7 +204,11 @@ async fn execute(cli: Cli) -> Result<i32> {
             scaffold::add(manifest, &integration, sdk_path.as_deref()).await?;
             Ok(0)
         }
-        Action::Doctor => tools::doctor().await,
+        Action::Doctor(options) => tools::doctor(options.selected()?.unwrap_or_default()).await,
+        Action::ResolveBundledDcp => {
+            serde_json::to_writer(io::stdout(), &bundle::install_embedded()?)?;
+            Ok(0)
+        }
         Action::Publish(options) => tools::publish(manifest, options, "publish").await,
         Action::Deploy { options, dry_run } => {
             tools::publish(
@@ -247,6 +273,7 @@ async fn current_session(
 }
 
 async fn run(manifest: Option<&Path>, options: RunOptions) -> Result<i32> {
+    let runtime = options.runtime.selected()?;
     let shutdown = termination();
     tokio::pin!(shutdown);
     let host = tokio::select! {
@@ -267,14 +294,10 @@ async fn run(manifest: Option<&Path>, options: RunOptions) -> Result<i32> {
     } else if options.no_open {
         command.env("TANZANITE_DASHBOARD_OPEN", "0");
     }
-    match bundle::dcp_path()? {
-        Some(path) => {
-            command.env("TANZANITE_DCP_PATH", path);
-        }
-        None => {
-            command.env_remove("TANZANITE_DCP_PATH");
-        }
+    if let Some(runtime) = runtime {
+        command.env("TANZANITE_RUNTIME", runtime.to_string());
     }
+    bundle::configure_host(&mut command, runtime)?;
     command
         .current_dir(&host.directory)
         .env_remove("TANZANITE_PUBLISH_DIR")

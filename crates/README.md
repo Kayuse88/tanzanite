@@ -9,7 +9,9 @@ cargo install tanzanite-cli --locked
 tanzanite --version
 ```
 
-The Host needs Microsoft Developer Control Plane (DCP) **0.27.3**. To use an installed copy, set `TANZANITE_DCP_PATH` or put `dcp` on your `PATH`. On supported platforms, the Host can download the pinned package from NuGet, verify it and cache it for offline use. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. The [platform packages](https://github.com/Kayuse88/tanzanite#build-a-release-package) include DCP and its helpers.
+The Host includes a Rust runtime and a Microsoft Developer Control Plane (DCP) adapter. Run `tanzanite run --runtime rust` to manage local processes without installing, extracting or downloading DCP. Container resources need a local Docker or Podman CLI and running engine. The `rust` Cargo feature enables Cargo project integration independently of runtime selection.
+
+The default Microsoft runtime uses DCP **0.27.3**. To use an installed copy, set `TANZANITE_DCP_PATH` or put `dcp` on your `PATH`. On supported platforms, the Host can download the pinned package from NuGet, verify it and cache it for offline use. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. The [platform packages](https://github.com/Kayuse88/tanzanite#build-a-release-package) include DCP and its helpers.
 
 ## Run your first Host
 
@@ -39,7 +41,9 @@ async fn main() -> anyhow::Result<()> {
 
 Run `tanzanite run` in the project directory. For a long-running service, try [Hello HTTP](https://github.com/Kayuse88/tanzanite/tree/main/examples/hello-http) and use `tanzanite ps` and `tanzanite logs web` from another terminal.
 
-`host.run().await` is shorthand for `host.build()?.run().await`. To inspect the configuration first, use `let app = host.build()?;` and read `app.model()`. Building consumes the Host and returns a validated `Application`. The application prepares executables and starts DCP when you call `app.run().await`.
+`host.run().await` is shorthand for `host.build()?.run().await`. To inspect the configuration first, use `let app = host.build()?;` and read `app.model()`. Building consumes the Host and returns a validated `Application`. The application prepares executables and starts the selected runtime when you call `app.run().await`.
+
+Set the default with `Host::new().runtime(tanzanite::Runtime::Rust)` or `tanzanite::Runtime::Microsoft`. The `--runtime rust` or `--runtime microsoft` CLI option overrides `TANZANITE_RUNTIME`, which overrides the builder setting. Test fixtures and direct launches also read the environment variable. See [Choose a runtime](https://github.com/Kayuse88/tanzanite#choose-a-runtime).
 
 The dashboard opens automatically for local services. Use `tanzanite run --no-open` to skip the browser or `--no-dashboard` to disable the dashboard and telemetry receiver.
 
@@ -70,7 +74,7 @@ host.add_process("web", "./web")
     .wait(api);
 ```
 
-`http_endpoint("PORT")` passes a DCP-assigned listening port to the local API in `PORT`. For fixed ports, use `http_endpoint(8080)` or `https_endpoint(8443)` on a process or container. HTTPS requires the service to configure TLS. Use `api.get_endpoint("http")` to reference just the HTTP endpoint.
+`http_endpoint("PORT")` passes a dynamically assigned listening port to the local API in `PORT`. For fixed ports, use `http_endpoint(8080)` or `https_endpoint(8443)` on a process or container. HTTPS requires the service to configure TLS. Use `api.get_endpoint("http")` to reference just the HTTP endpoint.
 
 The Host supplies `API_URL` and `API_HTTP_URL` to `web`. Clients need no Tanzanite dependency. Read `std::env::var("API_URL")?` in Rust, `process.env.API_URL` in Node.js or `os.environ["API_URL"]` in Python. A process launched with `dotnet` receives `services__api__http__0` automatically. Add `.env_style(tanzanite::EnvStyle::DotNet)` to select that convention for a container. See [service discovery and references](https://github.com/Kayuse88/tanzanite#service-discovery-and-references) for connection strings, aliases and container networking.
 
@@ -142,7 +146,7 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 
 | Cargo feature | What it enables |
 | --- | --- |
-| `host` (default) | Processes, containers, DCP, dashboard, telemetry and Compose |
+| `host` (default) | Processes, containers, both runtimes, dashboard, telemetry and Compose |
 | `rust` | Binaries built from Cargo projects |
 | `javascript` | Node.js files and package scripts |
 | `python` | Python files and modules |
@@ -158,7 +162,7 @@ Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing`
 
 ## Build an integration
 
-Depend on `tanzanite` with `default-features = false` for the application model and implement an extension trait on `tanzanite::ResourceBuilder`. A `tanzanite::Host` gives you access to those methods and runs the application through DCP. Enable the optional `cargo` feature on `tanzanite` if your integration builds Cargo projects.
+Depend on `tanzanite` with `default-features = false` for the application model and implement an extension trait on `tanzanite::ResourceBuilder`. A `tanzanite::Host` gives you access to those methods and runs the application with the selected runtime. Enable the optional `cargo` feature on `tanzanite` if your integration builds Cargo projects.
 
 Use `&self` on registration methods so callers can hold several resource handles at once. Return the handle from `add_process` or `add_process_with` after configuring it. During configuration, `ResourceBuilder::model()` returns an owned snapshot. After `Host::build()`, `Application::model()` borrows the validated model.
 

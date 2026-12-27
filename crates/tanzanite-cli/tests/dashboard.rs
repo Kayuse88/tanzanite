@@ -266,7 +266,7 @@ async fn run_example(enabled: bool) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP binary and local sockets"]
+#[ignore = "requires a local runtime and local sockets"]
 async fn dashboard_follows_host_lifetime_unless_disabled() -> Result<()> {
     for enabled in [true, false] {
         timeout(Duration::from_secs(300), run_example(enabled)).await??;

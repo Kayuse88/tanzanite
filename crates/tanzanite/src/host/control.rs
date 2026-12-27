@@ -17,15 +17,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::{
-    stream::{self, BoxStream},
-    StreamExt, TryStreamExt,
-};
+use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use tokio_util::sync::CancellationToken;
 
-use crate::host::dcp::DcpClient;
+use crate::host::backend::{Client, LogStream};
 use crate::host::observe::{kind, Observation};
 pub(crate) use actions::{Action, Controls};
 
@@ -35,7 +32,7 @@ pub(crate) struct Api {
     pub collector: Option<std::net::SocketAddr>,
     pub parameters: Arc<crate::host::parameters::Parameters>,
     pub inputs: Arc<crate::host::input::Inputs>,
-    pub client: DcpClient,
+    pub client: Client,
     pub model: Arc<AppModel>,
     pub observed: Arc<Observation>,
     pub controls: Arc<Controls>,
@@ -231,11 +228,10 @@ impl Api {
         let instances = spec.instances().filter(|n| spec.name == name || n == name);
         let streams = stream::iter(instances)
             .map(|instance| async move {
-                let response = self
+                let stream = self
                     .client
                     .log(kind(spec), &instance, source, follow)
                     .await?;
-                let stream = self.parameters.redactor.stream(response);
                 Ok::<_, anyhow::Error>(if grouped {
                     labeled(&instance, stream)
                 } else {
@@ -262,8 +258,6 @@ impl Api {
             .into_response()
     }
 }
-
-type LogStream = BoxStream<'static, Result<Bytes, reqwest::Error>>;
 
 /// Add labels only after redacting each stream independently. Merge whole
 /// lines so a partial read cannot interleave output from another instance.
@@ -337,10 +331,13 @@ mod tests {
         let body = reqwest::Body::wrap_stream(stream::iter(data));
         let response = reqwest::Response::from(axum::http::Response::new(body));
         let mask = crate::host::redaction::Redactor::new(["secret".to_owned()]);
-        let output = labeled("api-2", mask.stream(response))
-            .try_collect::<Vec<_>>()
-            .await
-            .unwrap();
+        let output = labeled(
+            "api-2",
+            mask.stream(response).map_err(std::io::Error::other).boxed(),
+        )
+        .try_collect::<Vec<_>>()
+        .await
+        .unwrap();
         assert_eq!(
             output.concat(),
             b"[api-2] a *** here\n[api-2] beta\n[api-2] last\n"

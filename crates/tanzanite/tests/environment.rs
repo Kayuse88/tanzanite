@@ -1,8 +1,8 @@
-//! Run with TANZANITE_DCP_PATH pointing to the pinned DCP and --ignored.
+//! Run with --ignored. Set TANZANITE_RUNTIME=rust to run without Microsoft DCP.
 use std::{env, fs, path::PathBuf, time::Duration};
 
 use anyhow::{ensure, Context, Result};
-use tanzanite::Host;
+use tanzanite::{Host, Runtime};
 use tokio::{process::Command, time::timeout};
 use uuid::Uuid;
 
@@ -16,7 +16,54 @@ const OVERRIDES: [(&str, &str); 4] = [
 ];
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP binary and local sockets"]
+#[ignore = "starts a Host and opens local sockets"]
+async fn rust_builder_runs_without_external_tools() -> Result<()> {
+    const TEST: &str = "rust_builder_runs_without_external_tools";
+    const SOURCE: &str = "TANZANITE_TEST_SECRET_SOURCE";
+    const VALUE: &str = "local {{literal}} value";
+    match env::var(ROLE).as_deref() {
+        Ok("worker") => {
+            ensure!(env::var_os(SOURCE).is_none());
+            ensure!(env::var_os("TANZANITE_DCP_PATH").is_none());
+            let value = env::var("INJECTED")?;
+            ensure!(value == VALUE);
+            println!("worker received {value}");
+        }
+        Ok("host") => {
+            let host = Host::new().runtime(Runtime::Rust);
+            let secret = host.add_secret("credential").from_env(SOURCE);
+            host.add_process("task", env::current_exe()?)
+                .args(["--ignored", "--exact", TEST, "--nocapture"])
+                .env(ROLE, "worker")
+                .env("INJECTED", secret)
+                .run_to_completion();
+            let app = host.build()?;
+            ensure!(app.runtime()? == Runtime::Rust);
+            let session = app.start().await?;
+            let logs = session.logs("task", "stdout").await?;
+            session.shutdown().await?;
+            ensure!(logs.contains("worker received ***") && !logs.contains(VALUE));
+        }
+        _ => {
+            // Exercise builder selection independently of the test runner's runtime.
+            let status = Command::new(env::current_exe()?)
+                .args(["--ignored", "--exact", TEST])
+                .env(ROLE, "host")
+                .env(SOURCE, VALUE)
+                .env_remove("TANZANITE_RUNTIME")
+                .env("TANZANITE_DCP_PATH", "nonexistent-test-dcp")
+                .env("TANZANITE_DCP_AUTO_INSTALL", "0")
+                .env("TANZANITE_CONTAINER_RUNTIME", "disabled")
+                .status()
+                .await?;
+            ensure!(status.success(), "Host subprocess exited with {status}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "starts a Host and opens local sockets"]
 async fn direct_host_supplies_process_environment() -> Result<()> {
     match env::var(ROLE).as_deref() {
         Ok("defaults") => {
@@ -40,7 +87,12 @@ async fn direct_host_supplies_process_environment() -> Result<()> {
                 .context("expected loopback dashboard")?;
             ensure!(port.parse::<u16>()? > 0);
             assert_eq!(env::var("OTEL_EXPORTER_OTLP_ENDPOINT")?, url);
-            ensure!(env::var_os("TANZANITE_DCP_PATH").is_some_and(|p| !p.is_empty()));
+            match Runtime::from_env()?.unwrap_or_default() {
+                Runtime::Rust => ensure!(env::var_os("TANZANITE_DCP_PATH").is_none()),
+                Runtime::Microsoft => {
+                    ensure!(env::var_os("TANZANITE_DCP_PATH").is_some_and(|p| !p.is_empty()));
+                }
+            }
             ensure!(env::var_os("TANZANITE_CLI_PARENT").is_none());
             fs::write("defaults", b"")?;
         }

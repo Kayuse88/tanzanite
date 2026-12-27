@@ -299,7 +299,7 @@ tanzanite = {{path = {}, features = ["host"]}}
 }
 
 #[tokio::test]
-#[ignore = "requires DCP and Docker or Podman with redis:7"]
+#[ignore = "requires Docker or Podman with redis:7"]
 async fn redis_responds_and_is_cleaned_up_on_interrupt_and_failure() -> Result<()> {
     let cli = std::env::var_os("TANZANITE_TEST_CLI")
         .map_or_else(

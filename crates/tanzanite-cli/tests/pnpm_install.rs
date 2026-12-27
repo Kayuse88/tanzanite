@@ -1,6 +1,6 @@
 //! Exercise real pnpm installations and Turbo's strict environment with a Tanzanite Host.
-//! Use TANZANITE_DCP_PATH for the Cargo-built CLI or set TANZANITE_TEST_CLI to a bundled
-//! CLI. TANZANITE_TEST_TURBO can point to an installed Turbo executable outside PATH.
+//! Set TANZANITE_RUNTIME=rust to run without DCP. For Microsoft, use TANZANITE_DCP_PATH
+//! or set TANZANITE_TEST_CLI to a bundled CLI. TANZANITE_TEST_TURBO can point to Turbo outside PATH.
 mod support;
 
 use std::env;
@@ -102,7 +102,7 @@ fn log_lines(root: &Path, name: &str) -> Result<Vec<String>> {
 }
 
 #[tokio::test]
-#[ignore = "requires pnpm 12, Turbo 2.10+, Node.js and a DCP installation or bundled CLI"]
+#[ignore = "requires pnpm 12, Turbo 2.10+, Node.js and a local runtime"]
 async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let base = temp.path();

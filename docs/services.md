@@ -9,6 +9,8 @@ cd storefront
 tanzanite run --no-open
 ```
 
+The Host uses Microsoft DCP by default. Run `tanzanite doctor --runtime rust` and `tanzanite run --runtime rust --no-open` to use the built-in runtime. Set the project default with `Host::new().runtime(tanzanite::Runtime::Rust)`. See [Choose a runtime](../README.md#choose-a-runtime).
+
 The default `http` template creates a standalone `host/` and a Rust `web/` service with a Dockerfile. Other options are `--template redis` for an authenticated Redis server with persistent data and `--template minimal` for a single startup task. Use `tanzanite init` in an existing Cargo binary package to register that application without changing its source or manifest. An existing `host/` directory is left alone.
 
 `tanzanite add redis` enables the `redis` feature on the Host’s `tanzanite` dependency. Other integration features are `postgres`, `mysql`, `rust`, `javascript`, `python`, `bun`, `pnpm`, `yarn` and `turbo`. You can also add a [group of features](../crates/README.md#choose-an-integration) with `databases`, `frontend` or `full`. Use `tanzanite add testing` to put `tanzanite-testing` in `[dev-dependencies]`. Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
@@ -131,7 +133,7 @@ tanzanite restart worker
 ```
 
 - `explicit_start()` leaves a service stopped until a Start request. Dependent resources wait without consuming their startup timeout. Independent services proceed. `wait_start()` requires every instance to be running. `wait()` also checks health and published endpoints. `wait_completion()` applies to one-off tasks.
-- DCP assigns a single published address per endpoint and balances connections across instances. Replicated processes need dynamic port variables. Use `TANZANITE_REPLICA_INDEX` (zero based) or `TANZANITE_INSTANCE_NAME` (e.g. `worker-1`) to identify a replica. The Host runs the health probes against all instances. Group logs label each line with the instance name. Use `tanzanite logs worker-1` for an individual stream. Stop, Start and Restart apply to the group. Built-in data stores, persistent containers and startup tasks cannot be replicated.
+- The runtime assigns a single published address per endpoint and balances connections across instances. Replicated processes need dynamic port variables. Use `TANZANITE_REPLICA_INDEX` (zero based) or `TANZANITE_INSTANCE_NAME` (e.g. `worker-1`) to identify a replica. The Host runs the health probes against all instances. Group logs label each line with the instance name. Use `tanzanite logs worker-1` for an individual stream. Stop, Start and Restart apply to the group. Built-in data stores, persistent containers and startup tasks cannot be replicated.
 - A failed check enters `Checking` for the configured retry count. Only a successful set of checks allows dependent workloads to start.
 - Register hooks for `Starting`, `Started`, `Ready`, `Stopping`, `Stopped` or `Completed`. The Host invokes them in declaration order per logical resource. `Completed` follows a successful startup task. Shutdown detaches persistent containers. Callbacks should finish within the resource timeout.
 - Commands accept an authenticated request for a registered name and run in the Host. A service accepts one operation at a time. A command has access to its status snapshot. Keep secrets out of diagnostics. Choose a lowercase DNS label distinct from `start`, `stop` and `restart`.
@@ -139,7 +141,7 @@ tanzanite restart worker
 
 ## Resolve logical HTTP URLs
 
-For ordinary HTTP requests a consumer can pass `CATALOG_URL` directly to its existing client. For logical URLs in Rust, you can opt into Tanzanite’s resolver by enabling `http` on the consumer and disabling the default Host runtime.
+For ordinary HTTP requests a consumer can pass `CATALOG_URL` directly to its existing client. For logical URLs in Rust, enable the `http` feature on the consumer and disable the default `host` feature.
 
 ```toml
 [dependencies]
@@ -151,7 +153,7 @@ let client = tanzanite::discovery::HttpClient::new()?;
 let response = client.get("https+http://catalog/products?limit=10").await?;
 ```
 
-A consumer that calls `.reference(catalog)` can address it through its logical name. `https+http` permits fallback to HTTP if the HTTPS endpoint is absent or unreachable. A certificate verification failure ends the request. Use `https` alone when encrypted transport is required. The resolver accepts portable names such as `CATALOG_HTTPS_URL` and indexed names such as `services__catalog__https__0` and `services__catalog__https__1`. A portable endpoint takes precedence over indexed entries for the same endpoint. The resolver rotates candidates within each scheme and keeps the path and query. A regular HTTP error response is returned immediately. Use `service_urls`, `resolve` or `resolve_all` to integrate another client. `Resolver::from_pairs` accepts explicit configuration for tests. DCP replicas typically share one public address.
+A consumer that calls `.reference(catalog)` can address it through its logical name. `https+http` permits fallback to HTTP if the HTTPS endpoint is absent or unreachable. A certificate verification failure ends the request. Use `https` alone when encrypted transport is required. The resolver accepts portable names such as `CATALOG_HTTPS_URL` and indexed names such as `services__catalog__https__0` and `services__catalog__https__1`. A portable endpoint takes precedence over indexed entries for the same endpoint. The resolver rotates candidates within each scheme and keeps the path and query. A regular HTTP error response is returned immediately. Use `service_urls`, `resolve` or `resolve_all` to integrate another client. `Resolver::from_pairs` accepts explicit configuration for tests. Replicas share one public address.
 
 To select one endpoint by name, use the [Aspire named endpoint syntax](https://aspire.dev/fundamentals/service-discovery/#named-endpoints). For example, declare `.endpoint("admin", "ADMIN_PORT").endpoint_scheme("admin", "https")` on the `catalog` process and reference `catalog.get_endpoint("admin")` from the consumer. The URI `https://_admin.catalog/health` selects `CATALOG_ADMIN_URL` or `services__catalog__admin__0`. The resolver never substitutes the default HTTPS endpoint for a missing named endpoint.
 
@@ -171,7 +173,7 @@ Certificates last at most seven days. Files are scoped to the session, including
 
 ## Write integration tests
 
-Add `tanzanite-testing` as a dev dependency. Build a fresh Host for each test. The background API runs DCP with isolated controls, skips browser startup and keeps the process's signal handlers intact.
+Add `tanzanite-testing` as a dev dependency. Build a fresh Host for each test. The background API starts the selected runtime with isolated controls, skips browser startup and keeps the process's signal handlers intact.
 
 ```rust
 use tanzanite_testing::{Host, TestApp};
@@ -190,4 +192,4 @@ async fn health() -> anyhow::Result<()> {
 }
 ```
 
-Use `TestApp::launch(application)` for a prebuilt model. The `get` helper selects the `https` endpoint when available and otherwise uses `http`. `status`, `resources`, `endpoint`, `logs`, `command`, `start_resource`, `stop_resource` and `restart_resource` use the live application. `wait("api", Duration::from_secs(10))` waits for readiness after a manual start. The in-process `app.connection_string("orders")?` resolves a service, an external connection string or a uniquely named logical database to a local client URI. For duplicate database names, use `app.database_connection_string("pg", "orders")?`. Keep these values out of test logs because they include credentials. Dropping the fixture requests cancellation. Await `shutdown()` to verify DCP cleanup before the runtime exits.
+Use `TestApp::launch(application)` for a prebuilt model. The `get` helper selects the `https` endpoint when available and otherwise uses `http`. `status`, `resources`, `endpoint`, `logs`, `command`, `start_resource`, `stop_resource` and `restart_resource` use the live application. `wait("api", Duration::from_secs(10))` waits for readiness after a manual start. The in-process `app.connection_string("orders")?` resolves a service, an external connection string or a uniquely named logical database to a local client URI. For duplicate database names, use `app.database_connection_string("pg", "orders")?`. Keep these values out of test logs because they include credentials. Dropping the fixture requests cancellation. Await `shutdown()` to verify resource cleanup before the Tokio runtime exits.

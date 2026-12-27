@@ -1,4 +1,4 @@
-//! Run with a cached or installed pinned DCP and --ignored. No containers required.
+//! Run with --ignored. Set TANZANITE_RUNTIME=rust to run without Microsoft DCP.
 use std::{env, fs, path::Path, process::Stdio, time::Duration};
 
 use anyhow::{ensure, Context, Result};
@@ -222,7 +222,7 @@ async fn check(root: &Path, id: &str) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP binary and local sockets"]
+#[ignore = "starts a Host and opens local sockets"]
 async fn discovered_urls_survive_producer_restart() -> Result<()> {
     match env::var(ROLE).as_deref() {
         Ok("host") => return run_host().await,
@@ -297,7 +297,7 @@ async fn discovered_urls_survive_producer_restart() -> Result<()> {
 
 #[cfg(all(feature = "javascript", feature = "python"))]
 #[tokio::test]
-#[ignore = "requires DCP, Python 3 and Node.js 18+"]
+#[ignore = "requires Python 3 and Node.js 18+"]
 async fn node_calls_python_with_only_native_environment_variables() -> Result<()> {
     let dir = tempfile::tempdir()?;
     fs::write(

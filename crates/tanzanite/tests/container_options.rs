@@ -1,5 +1,5 @@
-//! Requires the pinned DCP and a local redis:7 image. TANZANITE_TEST_ENGINE
-//! must select the same engine as DCP (default docker).
+//! Requires a local redis:7 image. TANZANITE_TEST_ENGINE
+//! must select the same engine as the Host (default docker).
 use std::{env, fs, path::Path, process::Stdio, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -132,7 +132,7 @@ async fn session(root: &Path, volume: &str, restart: bool) -> Result<()> {
     drop(pipe);
     let status = timeout(Duration::from_secs(270), host.wait())
         .await
-        .context("timed out waiting for DCP cleanup")??;
+        .context("timed out waiting for runtime cleanup")??;
     result.context("timed out waiting for Redis")??;
     ensure!(status.success(), "Host exited with {status}");
     Ok(())
@@ -192,7 +192,7 @@ async fn verify(root: &Path, volume: &str) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires DCP, a running container engine and redis:7"]
+#[ignore = "requires a running container engine and redis:7"]
 async fn persistent_container_survives_and_reattaches() -> Result<()> {
     if let Ok(volume) = env::var(VOLUME) {
         return run_host(&volume).await;

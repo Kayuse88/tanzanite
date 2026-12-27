@@ -52,9 +52,55 @@ pub(super) struct Program {
     _files: Option<TempDir>,
 }
 
+// The CLI cannot know which runtime a Host builder selects. Ask for the
+// embedded payload only once the Microsoft runtime actually starts.
+async fn configured_dcp() -> Result<Option<PathBuf>> {
+    if let Some(path) = env::var_os("TANZANITE_DCP_PATH").filter(|p| !p.is_empty()) {
+        return Ok(Some(path.into()));
+    }
+    let Some(cli) = env::var_os("TANZANITE_BUNDLED_CLI")
+        .filter(|_| env::var("TANZANITE_CLI_PARENT").as_deref() == Ok("1"))
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        Path::new(&cli).is_absolute(),
+        "expected an absolute packaged CLI path"
+    );
+    let cache = cache_dir()?;
+    let mut command = tokio::process::Command::new(cli);
+    command
+        .arg("resolve-bundled-dcp")
+        .env_clear()
+        .env("TANZANITE_CACHE_DIR", &cache)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(120), command.output())
+        .await
+        .context("packaged CLI timed out resolving DCP")?
+        .context("extract DCP from packaged CLI")?;
+    ensure!(
+        output.status.success(),
+        "packaged CLI failed to resolve DCP ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    let path: PathBuf = serde_json::from_slice(&output.stdout).context("read bundled DCP path")?;
+    ensure!(
+        path.file_name() == Some(OsStr::new(EXE))
+            && path.parent().and_then(Path::parent) == Some(cache.join("dcp").as_path()),
+        "unexpected bundled DCP path"
+    );
+    Ok(Some(path))
+}
+
 pub(super) async fn resolve() -> Result<Program> {
     if let Some(path) = installed(
-        env::var_os("TANZANITE_DCP_PATH").as_deref(),
+        configured_dcp().await?.as_deref().map(Path::as_os_str),
         env::var_os("PATH").as_deref(),
         &env::current_dir()?,
     )? {

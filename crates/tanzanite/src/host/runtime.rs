@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::host::dcp::{ContainerRequest, DcpSession, DcpStartCancelled, Kind};
+use crate::host::backend::Session;
+use crate::host::dcp::{ContainerRequest, DcpStartCancelled, Kind};
 use crate::{
     AppModel, HealthStatus, ResourceContext, ResourceEvent, ResourceKindSpec, ResourceLifecycle,
     ResourceSpec, ResourceStatus, SessionDescriptor,
@@ -14,7 +15,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use futures_util::{future, stream, FutureExt, TryStreamExt};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -27,7 +28,7 @@ use crate::service_name;
 use crate::Application;
 
 pub(crate) async fn run(app: Application) -> Result<()> {
-    // Fail before polling preparations or starting DCP when inputs are missing.
+    // Fail before polling preparations or starting the runtime when inputs are missing.
     let parameters = Arc::new(Parameters::for_model(&app.model)?);
     run_session(app, parameters.clone(), CancellationToken::new(), None)
         .await
@@ -51,6 +52,7 @@ async fn run_session(
     stop: CancellationToken,
     ready: Option<tokio::sync::oneshot::Sender<Api>>,
 ) -> Result<()> {
+    let runtime = app.runtime()?;
     let background = ready.is_some();
     let run_id = if background {
         Uuid::new_v4()
@@ -122,15 +124,14 @@ async fn run_session(
     }
     let directory = directory_builder.tempdir()?;
     crate::host::dcp::prepare_initialization(&mut model, &current, directory.path())?;
-    let needs_containers = model
-        .resources
-        .iter()
-        .any(|r| matches!(r.kind, ResourceKindSpec::Container { .. }));
-    let mut dcp = match DcpSession::start_cancelable(
+    let observed = Arc::new(Observation::default());
+    let mut session = match Session::start(
+        runtime,
         &directory.path().join("dcp"),
-        needs_containers,
+        &model,
         &parameters,
-        stop.cancelled(),
+        &observed,
+        &stop,
     )
     .await
     {
@@ -144,13 +145,12 @@ async fn run_session(
             return Err(error);
         }
     };
-    let client = dcp.client();
+    let client = session.client();
     let mut registration = None;
-    let observed = Arc::new(Observation::default());
     let model = Arc::new(model);
 
     let execution = async {
-        let _watches = observed.start(&client, &model);
+        let _watches = client.watch(&observed, &model);
         let api = Api {
             collector,
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
@@ -167,6 +167,7 @@ async fn run_session(
             registration = Some(Registration::publish(&descriptor)?);
         }
         eprintln!("Tanzanite session {run_id}");
+        eprintln!("Runtime: {runtime}");
         let dashboard_server = async {
             match dashboard {
                 Some(server) => server.serve(api.clone(), &descriptor).await,
@@ -184,7 +185,7 @@ async fn run_session(
             result = dashboard_server => result,
             result = run_resources(&api, &current, deadline, run_id, ready) => result,
             result = server => result,
-            result = monitor(&mut dcp) => result,
+            result = session.monitor() => result,
             signal = signals.join_next(), if !background => match signal {
                 Some(Ok(Ok(()))) => Ok(()),
                 Some(Ok(Err(error))) => Err(error),
@@ -196,7 +197,7 @@ async fn run_session(
     .await;
 
     stop.cancel();
-    // Hook failures must never prevent DCP teardown.
+    // Hook failures must never prevent runtime teardown.
     let live = model
         .resources
         .iter()
@@ -210,7 +211,7 @@ async fn run_session(
         })
         .collect::<Vec<_>>();
     let stopping = shutdown_hooks(&live, &observed, ResourceEvent::Stopping, deadline).await;
-    let cleanup = dcp.shutdown().await;
+    let cleanup = session.shutdown().await;
     let stopped = if cleanup.is_ok() {
         shutdown_hooks(&live, &observed, ResourceEvent::Stopped, deadline).await
     } else {
@@ -220,7 +221,7 @@ async fn run_session(
     if let Err(error) = cleanup {
         let path = directory.keep();
         let message = format!(
-            "DCP cleanup could not be confirmed: {error:#}; session directory {}",
+            "{runtime} runtime cleanup could not be confirmed: {error:#}; session directory {}",
             path.display()
         );
         return match execution {
@@ -259,9 +260,10 @@ async fn prepare(app: Application, current: &Path) -> Result<AppModel> {
     let Application {
         mut model,
         mut preparations,
+        ..
     } = app;
     // Expand before adding Host defaults. Keep endpoint values symbolic until
-    // DCP allocates addresses for the consumer's network.
+    // The runtime allocates addresses for the consumer's network.
     for index in 0..model.resources.len() {
         let imported = model.reference_env(&model.resources[index])?;
         let resource = &mut model.resources[index];
@@ -294,15 +296,6 @@ async fn prepare(app: Application, current: &Path) -> Result<AppModel> {
     });
     future::try_join_all(jobs).await?;
     Ok(model)
-}
-
-async fn monitor(session: &mut DcpSession) -> Result<()> {
-    loop {
-        if let Some(status) = session.try_exit()? {
-            bail!("DCP exited unexpectedly ({status})");
-        }
-        sleep(Duration::from_millis(200)).await;
-    }
 }
 
 fn signals(stop: CancellationToken) -> Result<tokio::task::JoinSet<Result<()>>> {
@@ -370,13 +363,13 @@ async fn run_resources(
         future::try_join_all(services.iter().map(|name| client.create_service(name))),
     )
     .await
-    .context("timed out creating DCP services")??;
+    .context("timed out creating services")??;
     timeout(
         deadline,
         discovery.provision(model, client, observed, run_id, current, api.collector),
     )
     .await
-    .context("timed out preparing DCP container network and tunnels")??;
+    .context("timed out preparing the container network and tunnels")??;
     let discovery = &discovery;
     // A task with dependencies participates in the same graph as services.
     // Keep the probes alive during startup, normal operation and restarts.
@@ -400,7 +393,7 @@ async fn run_resources(
     .await?;
 
     // The Host owns in-flight commands. Disconnecting an HTTP client cannot
-    // interrupt a restart, and shutdown drops all workers before DCP cleanup.
+    // interrupt a restart, and shutdown drops all workers before runtime cleanup.
     let workers = scheduled
         .into_iter()
         .map(|spec| {
@@ -680,7 +673,7 @@ async fn launch_one(
     let env_vars = discovery
         .environment(spec, &api.model, observed, &api.parameters)
         .await?;
-    // Preserve the DCP Services and their public addresses. Only remove the
+    // Preserve the services and their public addresses. Only remove the
     // previous workload after its replacement's inputs have been validated.
     let remove_previous = async {
         if action.is_some() && observed.registered(spec) {
@@ -693,7 +686,7 @@ async fn launch_one(
                 emit(spec, observed, ResourceEvent::Stopping).await?;
             }
             if action == Some(Action::Restart) && spec.is_persistent_container() {
-                // Deleting a persistent DCP registration only detaches it. Stop
+                // Deleting a persistent registration only detaches it. Stop
                 // the running container first so Restart actually runs it again.
                 stop_workload(spec, api).await?;
             }
@@ -785,7 +778,7 @@ async fn launch_one(
                 result => break result,
             }
         };
-        // DCP removes console logs during cleanup, including on a build-only run.
+        // The runtime removes console logs during cleanup, including on a build-only run.
         for source in ["stdout", "stderr"] {
             if let Err(error) = print_task_output(api, &spec.name, source).await {
                 eprintln!(
@@ -825,11 +818,10 @@ async fn launch_one(
 }
 
 async fn print_task_output(api: &Api, name: &str, source: &str) -> Result<()> {
-    let response = api
+    let mut output = api
         .client
         .log(Kind::Executable, name, source, false)
         .await?;
-    let mut output = api.parameters.redactor.stream(response);
     let mut stderr = tokio::io::stderr();
     while let Some(chunk) = output.try_next().await? {
         stderr.write_all(&chunk).await?;

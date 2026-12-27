@@ -1,4 +1,4 @@
-//! Declare local processes and containers, then run them in a DCP session.
+//! Declare local processes and containers, then run them with Rust or Microsoft DCP.
 //!
 //! ```no_run
 //! use tanzanite::Host;
@@ -10,6 +10,7 @@
 //! # }
 //! ```
 
+mod backend;
 mod certificates;
 mod compose;
 mod control;
@@ -30,7 +31,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
-use crate::{AppModel, ProcessPreparation, ResourceBuilder};
+use crate::{AppModel, ProcessPreparation, ResourceBuilder, Runtime};
 use anyhow::Result;
 
 /// Declare local resources and their dependencies before building an application.
@@ -40,6 +41,7 @@ use anyhow::Result;
 #[derive(Default)]
 pub struct Host {
     builder: ResourceBuilder,
+    runtime: Runtime,
 }
 
 impl Host {
@@ -47,9 +49,26 @@ impl Host {
         Self::default()
     }
 
+    /// Set the default runtime before adding resources. The default is
+    /// [`Runtime::Microsoft`]. Override it at launch with `TANZANITE_RUNTIME`
+    /// or `tanzanite run --runtime rust`.
+    ///
+    /// ```
+    /// use tanzanite::{Host, Runtime};
+    /// let host = Host::new().runtime(Runtime::Rust);
+    /// host.add_process("check", "rustc").arg("--version").run_to_completion();
+    /// let app = host.build()?;
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    #[must_use]
+    pub fn runtime(mut self, runtime: Runtime) -> Self {
+        self.runtime = runtime;
+        self
+    }
+
     /// Validate the declarations and transfer ownership to an [`Application`].
     /// This works without an async runtime. Project builds, address allocation
-    /// and DCP startup are deferred until [`Application::run`].
+    /// and runtime startup are deferred until [`Application::run`] or [`Application::start`].
     ///
     /// ```
     /// use tanzanite::Host;
@@ -76,6 +95,7 @@ impl Host {
         self.validate()?;
         let (model, preparations) = self.builder.into_parts();
         Ok(Application {
+            runtime: self.runtime,
             model,
             preparations,
         })
@@ -103,6 +123,7 @@ impl DerefMut for Host {
 
 /// A validated application, ready to run once. Created by [`Host::build`].
 pub struct Application {
+    runtime: Runtime,
     model: AppModel,
     preparations: BTreeMap<String, ProcessPreparation>,
 }
@@ -114,7 +135,12 @@ impl Application {
         &self.model
     }
 
-    /// Prepare the registered projects and run the application in a DCP session.
+    /// Resolve the selected runtime without starting it.
+    pub fn runtime(&self) -> Result<Runtime> {
+        Ok(Runtime::from_env()?.unwrap_or(self.runtime))
+    }
+
+    /// Prepare the registered projects and run the application.
     pub async fn run(self) -> Result<()> {
         if let Some(dir) = std::env::var_os("TANZANITE_PUBLISH_DIR") {
             return compose::from_cli(&self, std::path::Path::new(&dir)).await;
@@ -133,6 +159,7 @@ impl fmt::Debug for Application {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Resource arguments and environment values can contain credentials.
         f.debug_struct("Application")
+            .field("runtime", &self.runtime)
             .field("resource_count", &self.model.resources.len())
             .field("preparation_count", &self.preparations.len())
             .finish()

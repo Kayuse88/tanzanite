@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use tanzanite::cache::{cache_dir, is_link, private_dir};
+use tanzanite::Runtime;
+use tokio::process::Command;
 
 #[path = "../bundle_format.rs"]
 mod format;
@@ -25,13 +27,45 @@ struct Bundle<'a> {
 
 include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
-pub fn dcp_path() -> Result<Option<OsString>> {
-    if let Some(path) = env::var_os("TANZANITE_DCP_PATH").filter(|s| !s.is_empty()) {
-        return Ok(Some(resolve_override(&path)?));
+pub fn configure_host(command: &mut Command, runtime: Option<Runtime>) -> Result<()> {
+    command
+        .env_remove("TANZANITE_BUNDLED_CLI")
+        .env_remove("TANZANITE_DCP_PATH");
+    if runtime == Some(Runtime::Rust) {
+        return Ok(());
     }
+    if let Some(path) = configured_path()? {
+        command.env("TANZANITE_DCP_PATH", path);
+    } else if EMBEDDED.is_some() {
+        if runtime == Some(Runtime::Microsoft) {
+            command.env("TANZANITE_DCP_PATH", install_embedded()?);
+        } else {
+            // Only the Host knows its builder setting. Let its Microsoft backend
+            // request extraction so a Rust-only run never touches the DCP cache.
+            command.env("TANZANITE_BUNDLED_CLI", env::current_exe()?);
+        }
+    }
+    Ok(())
+}
+
+pub fn dcp_path() -> Result<Option<OsString>> {
+    match configured_path()? {
+        None if EMBEDDED.is_some() => Ok(Some(install_embedded()?.into_os_string())),
+        other => Ok(other),
+    }
+}
+
+pub fn install_embedded() -> Result<PathBuf> {
     EMBEDDED
         .as_ref()
-        .map(|bundle| bundle.install(&cache_dir()?).map(PathBuf::into_os_string))
+        .context("CLI has no embedded DCP")?
+        .install(&cache_dir()?)
+}
+
+fn configured_path() -> Result<Option<OsString>> {
+    env::var_os("TANZANITE_DCP_PATH")
+        .filter(|s| !s.is_empty())
+        .map(|p| resolve_override(&p))
         .transpose()
 }
 

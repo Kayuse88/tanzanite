@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// An isolated session. Dropping it requests cleanup. Await [Self::shutdown]
-/// before ending the Tokio runtime to wait for DCP and all hooks to finish.
+/// before ending the Tokio runtime to wait for the selected runtime and all hooks to finish.
 pub struct RunningApplication {
     api: Api,
     task: JoinHandle<Result<()>>,

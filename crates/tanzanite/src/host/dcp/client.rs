@@ -95,6 +95,10 @@ pub struct DcpClient {
     redactor: Redactor,
 }
 impl DcpClient {
+    pub(crate) fn redactor(&self) -> &Redactor {
+        &self.redactor
+    }
+
     pub(crate) fn from_config(bytes: &[u8], redactor: Redactor) -> Result<Self> {
         let config: Kubeconfig = serde_yaml::from_slice(bytes).context("read DCP kubeconfig")?;
         let context = config

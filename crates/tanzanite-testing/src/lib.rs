@@ -1,10 +1,10 @@
 //! Integration tests for a real Host. No global environment changes or CLI required.
 //!
 //! ```no_run
-//! use tanzanite_testing::{Host, TestApp};
+//! use tanzanite_testing::{Host, Runtime, TestApp};
 //!
 //! # async fn test() -> anyhow::Result<()> {
-//! let host = Host::new();
+//! let host = Host::new().runtime(Runtime::Rust);
 //! host.add_process("api", "./api").http_endpoint("PORT").http_health_check("/health");
 //! let app = TestApp::start(host).await?;
 //! let response = app.get("api", "/health").await?;
@@ -16,7 +16,7 @@ use std::{ops::Deref, time::Duration};
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Client, Response};
-pub use tanzanite::{Application, HealthStatus, Host, ResourceStatus, RunningApplication};
+pub use tanzanite::{Application, HealthStatus, Host, ResourceStatus, RunningApplication, Runtime};
 use tokio::time::{sleep, timeout};
 
 pub struct TestApp {
@@ -32,7 +32,7 @@ impl Deref for TestApp {
 }
 
 impl TestApp {
-    /// Build and start the supplied declarations in a private DCP session.
+    /// Build and start a private session with the Host's selected runtime.
     pub async fn start(host: Host) -> Result<Self> {
         Self::launch(host.build()?).await
     }

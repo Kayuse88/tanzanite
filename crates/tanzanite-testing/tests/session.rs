@@ -10,7 +10,7 @@ use tanzanite::ResourceEvent;
 use tanzanite_testing::{Host, TestApp};
 
 #[tokio::test]
-#[ignore = "started by the DCP session test"]
+#[ignore = "started by the session test"]
 async fn http_worker() -> Result<()> {
     if let Ok(port) = env::var("TANZANITE_FIXTURE_PORT") {
         let name = env::var("TANZANITE_INSTANCE_NAME").unwrap_or_else(|_| "worker".into());
@@ -26,7 +26,7 @@ async fn http_worker() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP"]
+#[ignore = "starts a Host and opens local sockets"]
 async fn replicas_commands_and_explicit_start() -> Result<()> {
     let host = Host::new();
     let events = Arc::new(Mutex::new(vec![]));
@@ -143,7 +143,7 @@ async fn replicas_commands_and_explicit_start() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "started by DCP, serves via the generated certificate"]
+#[ignore = "started by the Host, serves via the generated certificate"]
 async fn tls_worker() -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::{
@@ -183,7 +183,7 @@ async fn tls_worker() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP"]
+#[ignore = "starts a Host and opens local sockets"]
 async fn tls_health_and_discovery() -> Result<()> {
     let host = Host::new();
     host.add_process("secure", env::current_exe()?)
@@ -244,7 +244,7 @@ async fn tls_health_and_discovery() -> Result<()> {
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "requires DCP and Unix FIFOs"]
+#[ignore = "requires local sockets and Unix FIFOs"]
 async fn process_console_sends_literal_lines_and_reconnects() -> Result<()> {
     let host = Host::new();
     host.add_process("echo", "cat").interactive();

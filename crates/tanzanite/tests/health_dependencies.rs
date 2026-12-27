@@ -1,4 +1,4 @@
-//! Process-only DCP test. Run with a cached or installed pinned DCP and --ignored.
+//! Run with --ignored. Set TANZANITE_RUNTIME=rust to run without Microsoft DCP.
 use std::{env, fs, path::Path, process::Stdio, time::Duration};
 
 use anyhow::{ensure, Context, Result};
@@ -220,7 +220,7 @@ async fn scenario(fail: bool) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires the pinned DCP binary and local sockets"]
+#[ignore = "starts a Host and opens local sockets"]
 async fn health_and_completion_gate_dependents() -> Result<()> {
     match env::var(ROLE).as_deref() {
         Ok("host") => run_host().await,

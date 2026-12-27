@@ -5,8 +5,9 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
+use tanzanite::Runtime;
 use tokio::{process::Command, time::timeout};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -131,34 +132,20 @@ async fn check(tool: impl AsRef<OsStr>, args: &[&str]) -> Option<String> {
     version.or_else(|| text.lines().next().map(str::to_owned))
 }
 
-pub async fn doctor() -> Result<i32> {
-    println!(
-        "Tanzanite {} ({} {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
+async fn runtime_status(runtime: Runtime) -> Result<String> {
+    if runtime == Runtime::Rust {
+        return Ok("Rust (built into tanzanite)".into());
+    }
     let dcp = crate::bundle::dcp_path()?;
-    let (rust, cargo, dcp_version, docker, compose, podman) = tokio::join!(
-        check("rustc", &["--version"]),
-        check(
-            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
-            &["--version"]
-        ),
-        check(
-            dcp.as_deref().unwrap_or_else(|| OsStr::new("dcp")),
-            &["version"]
-        ),
-        check("docker", &["version", "--format", "{{.Server.Version}}"]),
-        check("docker", &["compose", "version", "--short"]),
-        check("podman", &["info", "--format", "{{.Version.Version}}"])
-    );
-    let mut ok = rust.is_some() && cargo.is_some();
-    println!(
-        "Rust     {}",
-        rust.as_deref().unwrap_or("missing, install stable Rust")
-    );
-    println!("Cargo    {}", cargo.as_deref().unwrap_or("missing"));
+    if let Some(version) = check(
+        dcp.as_deref().unwrap_or_else(|| OsStr::new("dcp")),
+        &["version"],
+    )
+    .await
+    {
+        return Ok(format!("Microsoft DCP {version}"));
+    }
+    ensure!(dcp.is_none(), "configured DCP executable unavailable");
     let cached = tanzanite::cache::cache_dir()?
         .join("host-dcp")
         .read_dir()
@@ -166,24 +153,45 @@ pub async fn doctor() -> Result<i32> {
             files
                 .any(|f| f.is_ok_and(|entry| entry.path().extension() == Some(OsStr::new("nupkg"))))
         });
-    let auto = !matches!(
-        std::env::var("TANZANITE_DCP_AUTO_INSTALL").as_deref(),
-        Ok("false" | "0")
+    if cached {
+        return Ok("Microsoft DCP cached package (verified by Host on startup)".into());
+    }
+    if std::env::var("TANZANITE_DCP_AUTO_INSTALL")
+        .is_ok_and(|s| s == "0" || s.eq_ignore_ascii_case("false"))
+    {
+        bail!("Microsoft DCP not installed and automatic installation disabled");
+    }
+    Ok("Microsoft DCP resolved on first run".into())
+}
+
+pub async fn doctor(runtime: Runtime) -> Result<i32> {
+    println!(
+        "Tanzanite {} ({} {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
     );
-    let detail = match dcp_version {
-        Some(version) => version,
-        None if dcp.is_some() => {
-            ok = false;
-            "configured executable unavailable".into()
-        }
-        None if cached => "cached package (verified by Host on startup)".into(),
-        None if auto => "resolved on first run".into(),
-        None => {
-            ok = false;
-            "not installed and automatic installation disabled".into()
-        }
-    };
-    println!("DCP      {detail}");
+    let (rust, cargo, runtime_status, docker, compose, podman) = tokio::join!(
+        check("rustc", &["--version"]),
+        check(
+            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+            &["--version"]
+        ),
+        runtime_status(runtime),
+        check("docker", &["version", "--format", "{{.Server.Version}}"]),
+        check("docker", &["compose", "version", "--short"]),
+        check("podman", &["info", "--format", "{{.Version.Version}}"])
+    );
+    let ok = rust.is_some() && cargo.is_some() && runtime_status.is_ok();
+    println!(
+        "Rust     {}",
+        rust.as_deref().unwrap_or("missing, install stable Rust")
+    );
+    println!("Cargo    {}", cargo.as_deref().unwrap_or("missing"));
+    println!(
+        "Runtime  {}",
+        runtime_status.unwrap_or_else(|error| format!("{error:#}"))
+    );
     println!(
         "Docker   {}",
         docker.as_deref().unwrap_or("not running or unavailable")

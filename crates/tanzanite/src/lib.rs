@@ -42,6 +42,7 @@ pub use integrations::*;
 mod lifecycle;
 mod parameter;
 mod reference;
+mod runtime;
 mod session;
 pub use builder::{
     service_name, Container, Process, ProcessPreparation, Resource, ResourceBuilder,
@@ -55,6 +56,7 @@ pub use health::{HealthCheck, HealthCheckContext, HealthReport, HealthStatus};
 pub use lifecycle::{HealthPolicy, ResourceCommand, ResourceContext, ResourceEvent};
 pub use parameter::{Parameter, ParameterKind, ParameterSpec};
 pub use reference::{ConnectionKind, EnvInput, EnvStyle, ServiceReference};
+pub use runtime::Runtime;
 pub use session::{host_path, runtime_dir, sessions_dir};
 
 #[derive(Clone, Debug, Default)]
@@ -218,7 +220,7 @@ impl EndpointSpec {
 }
 
 /// The backend port for a published endpoint. A number is a fixed target port.
-/// On a process, a string names the environment variable for a DCP-assigned port.
+/// On a process, a string names the environment variable for a dynamically assigned port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EndpointTarget {
     Fixed(u16),

@@ -39,6 +39,16 @@ jobs:
           done
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
+      - name: Run process integration tests without Microsoft DCP or a container engine
+        env:
+          TANZANITE_RUNTIME: rust
+          TANZANITE_DCP_PATH: /nonexistent/tanzanite-test-dcp
+          TANZANITE_DCP_AUTO_INSTALL: '0'
+          TANZANITE_CONTAINER_RUNTIME: disabled
+        run: |
+          cargo test --workspace --all-features --locked \
+            --test environment --test startup_tasks --test discovery --test health_dependencies \
+            --test session -- --ignored --skip http_worker --skip tls_worker --test-threads=1
 
   dashboard:
     name: Dashboard

@@ -1,6 +1,6 @@
 # Tanzanite
 
-Tanzanite runs local development services from a Rust program called a *Host*. In the Host, you describe which processes and containers to start, which ports they need, and which services must be ready first. The CLI builds and runs the Host, which starts a Microsoft Developer Control Plane (DCP) session. From a second terminal, you can inspect the assigned addresses and stream each service's logs.
+Tanzanite runs local development services from a Rust program called a *Host*. In the Host, you describe which processes and containers to start, which ports they need, and which services must be ready first. The CLI builds the Host and runs it with the [built-in Rust runtime or Microsoft Developer Control Plane (DCP)](#choose-a-runtime). From a second terminal, you can inspect the assigned addresses and stream each service's logs.
 
 For example, a Rust API can wait for Redis and receive its connection address through an environment variable. A process-only Host can also run a single HTTP server, as in the walkthrough below.
 
@@ -19,7 +19,32 @@ cargo run -p hello-http
 
 With the CLI installed, you can also use `tanzanite run --manifest-path examples/hello-http/Cargo.toml`. See the [standalone Host walkthrough](crates/README.md#run-your-first-host) for a new project.
 
-Each Host uses Microsoft Developer Control Plane (DCP) **0.27.3**. An explicit `TANZANITE_DCP_PATH` takes priority, followed by the copy in a [packaged CLI](#run-a-packaged-release), then `dcp` on `PATH`. If none is available, the Host downloads the official package from NuGet on the first run for a [supported platform](#build-a-release-package). It verifies the pinned SHA-256, version and commit before use and reuses the verified package offline. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. A configured or installed DCP with the wrong version produces an error.
+## Choose a runtime
+
+The default `host` feature of `tanzanite` includes both runtime adapters. Keep the same resource declarations, dashboard, health checks and CLI commands when you switch. Choose a runtime for one launch from the workspace root.
+
+```sh
+tanzanite run --runtime rust --manifest-path examples/hello-http/Cargo.toml
+tanzanite run --runtime microsoft --manifest-path examples/hello-http/Cargo.toml
+```
+
+To set a project default, select the runtime when creating the Host.
+
+```rust
+use tanzanite::{Host, Runtime};
+
+let host = Host::new().runtime(Runtime::Rust);
+```
+
+The CLI flag takes priority over `TANZANITE_RUNTIME`, followed by the Host setting. Both accept `rust` (alias `native`) and `microsoft` (aliases `go`, `dcp`). Without a selection, the Host uses `Runtime::Microsoft`. An invalid setting or a startup error stops the run. The Host never switches runtimes on failure. Direct launches and test fixtures also honor the environment variable. For example, run `TANZANITE_RUNTIME=rust cargo run -p hello-http` in a POSIX shell.
+
+**Rust** runs the control plane inside the Host. For process-only applications it requires no DCP executable, NuGet download or container engine. A packaged CLI skips DCP extraction as well. The runtime exposes Tanzanite's existing controls and dashboard without starting a Microsoft DCP API server. It retains the most recent 1 MiB each of stdout and stderr per instance in memory. Restarting a workload starts a new log history.
+
+For containers with the Rust runtime, install and start a local Docker or Podman engine with its CLI on `PATH`. Tanzanite looks for Docker first, then Podman. Set `TANZANITE_CONTAINER_RUNTIME=docker` or `TANZANITE_CONTAINER_RUNTIME=podman` to select one explicitly. The `rust` Cargo feature enables `add_rust_app()` to build Cargo projects and is independent of the runtime choice.
+
+**Microsoft** starts Microsoft's Go-based Developer Control Plane (DCP) **0.27.3**. An explicit `TANZANITE_DCP_PATH` takes priority, followed by the copy in a [packaged CLI](#run-a-packaged-release), then `dcp` on `PATH`. If none is available, the Host downloads the official package from NuGet on the first run for a [supported platform](#build-a-release-package). It verifies the pinned SHA-256, version and commit before use and reuses the verified package offline. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. A configured or installed DCP with the wrong version produces an error.
+
+Use `tanzanite doctor --runtime rust` or `tanzanite doctor --runtime microsoft` to check the local tools. Without a flag, `doctor` uses `TANZANITE_RUNTIME` or the Microsoft default. It does not run your Host to inspect its builder settings.
 
 For existing projects, see [Upgrade from 0.4](crates/README.md#upgrade-from-04). The CLI recognizes both `host/Cargo.toml` and `apphost/Cargo.toml`. Use `--manifest-path` to select a specific Host in a workspace with multiple candidates.
 
@@ -94,9 +119,9 @@ The default `host` feature of `tanzanite` includes the compiled SvelteKit UI and
 
 ### Direct launches and process environment
 
-Running `host.run().await` directly uses the same dashboard and DCP defaults. Cargo supplies the package directory for `cargo run -p <package>`. When launching a binary directly in a debugger, use the Host project directory as the working directory or set `TANZANITE_HOST_DIR`. The Host discovers its Cargo workspace so the CLI can find the session for `ps` and `logs`.
+Running `host.run().await` directly uses the same dashboard and runtime defaults. Cargo supplies the package directory for `cargo run -p <package>`. When launching a binary directly in a debugger, use the Host project directory as the working directory or set `TANZANITE_HOST_DIR`. The Host discovers its Cargo workspace so the CLI can find the session for `ps` and `logs`.
 
-The Host supplies local processes with `TANZANITE_RUN_ID`, `TANZANITE_RESOURCE_NAME`, `TANZANITE_HOST_DIR`, its compatibility alias `TANZANITE_APPHOST_DIR`, `TANZANITE_WORKSPACE` and the selected `TANZANITE_DCP_PATH`. With the dashboard enabled, processes also get the token-free `TANZANITE_DASHBOARD_URL`, `OTEL_SERVICE_NAME` and OTLP/HTTP exporter defaults. Explicit resource settings, listening-port variables and existing exporter settings take precedence. Use `.otel_protocol(OtlpProtocol::Grpc)` for the local gRPC receiver. Dockerfile workloads also get a dedicated telemetry tunnel by default. Opt in to that tunnel on an image-based container with `.otel()`.
+The Host supplies local processes with `TANZANITE_RUN_ID`, `TANZANITE_RESOURCE_NAME`, `TANZANITE_HOST_DIR`, its compatibility alias `TANZANITE_APPHOST_DIR`, and `TANZANITE_WORKSPACE`. Microsoft DCP also supplies the selected `TANZANITE_DCP_PATH`. With the dashboard enabled, processes also get the token-free `TANZANITE_DASHBOARD_URL`, `OTEL_SERVICE_NAME` and OTLP/HTTP exporter defaults. Explicit resource settings, listening-port variables and existing exporter settings take precedence. Use `.otel_protocol(OtlpProtocol::Grpc)` for the local gRPC receiver. Dockerfile workloads also get a dedicated telemetry tunnel by default. Opt in to that tunnel on an image-based container with `.otel()`.
 
 To see structured logs, distributed traces and metrics, enable instrumentation and exporters in each service. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
 
@@ -150,9 +175,9 @@ assert_eq!(app.model().resources.len(), 2);
 app.run().await
 ```
 
-`build()` consumes the Host, validates the declarations and returns an `Application`. Its `model()` method borrows the finalized declarations. During configuration, `host.model()` returns an owned snapshot that stays unchanged as you add resources. Compiling registered Cargo projects, opening the dashboard and starting DCP all wait until `run()`.
+`build()` consumes the Host, validates the declarations and returns an `Application`. Its `model()` method borrows the finalized declarations. During configuration, `host.model()` returns an owned snapshot that stays unchanged as you add resources. Compiling registered Cargo projects, opening the dashboard and starting the runtime all wait until `run()`.
 
-`tanzanite run` builds and launches the Host. Before starting DCP, the Host builds the projects registered with `add_rust_app()`. DCP launches the executable reported by Cargo directly, so `tanzanite ps` shows the service process PID. The Host resolves manifest paths relative to its working directory. By default, each service runs in the directory containing its manifest. To select a workspace member or binary, use an expression such as `host.add_rust_app("jobs", tanzanite::RustApp::new("../Cargo.toml").package("backend").bin("worker"))`.
+`tanzanite run` builds and launches the Host. The Host builds the projects registered with `add_rust_app()` before starting the runtime. The runtime launches the executable reported by Cargo directly, so `tanzanite ps` shows the service process PID. The Host resolves manifest paths relative to its working directory. By default, each service runs in the directory containing its manifest. To select a workspace member or binary, use an expression such as `host.add_rust_app("jobs", tanzanite::RustApp::new("../Cargo.toml").package("backend").bin("worker"))`.
 
 ### Built-in data services
 
@@ -203,7 +228,7 @@ Each mount needs a unique absolute container path below `/`. The builder validat
 
 **Session** is the default lifetime. The container is removed when the Host exits. Named volumes and bind-mounted files survive with either lifetime.
 
-**Persistent** keeps a running container available for reuse across Host sessions. The engine name is `tanzanite-<resource>-<host-id>`, where the ID comes from the canonical Host directory. A shared discovery network with a persistent member is also retained. DCP can recreate the container if its configuration changes. Published service addresses belong to the current Host session, so use `.reference()` or check `tanzanite ps` on each run.
+**Persistent** keeps a running container available for reuse across Host sessions. The engine name is `tanzanite-<resource>-<host-id>`, where the ID comes from the canonical Host directory. A shared discovery network with a persistent member is also retained. Microsoft DCP can recreate the container if its configuration changes. The Rust runtime reuses only containers it owns with matching settings. If the configuration or runtime changes, check the existing container and preserve any required data before removing or replacing it. Published service addresses belong to the current Host session, so use `.reference()` or check `tanzanite ps` on each run.
 
 Use `tanzanite stop cache` while the Host is running to stop Redis explicitly. After the Host exits, use Docker or Podman to manage leftover containers, networks and volumes.
 
@@ -229,13 +254,13 @@ let api = host.add_dockerfile("api", "../api")
 host.add_process("worker", "./worker").reference(api).wait_start(api);
 ```
 
-Use `tanzanite start api` to launch all replicas. DCP balances connections through a shared address. Run `tanzanite ps --json` for replica states and commands, `tanzanite logs api-1` for one stream and `tanzanite command api report` to run the registered callback. For input on Unix, mark a single process `.interactive()` and use `tanzanite send <name> <line>` or the console. See [Control startup and lifetime](docs/services.md#control-startup-and-lifetime).
+Use `tanzanite start api` to launch all replicas. The runtime balances connections through a shared address. Run `tanzanite ps --json` for replica states and commands, `tanzanite logs api-1` for one stream and `tanzanite command api report` to run the registered callback. For input on Unix, mark a single process `.interactive()` and use `tanzanite send <name> <line>` or the console. See [Control startup and lifetime](docs/services.md#control-startup-and-lifetime).
 
 ### Declare and retrieve endpoints
 
-Use `.endpoint("redis", 6379)` to declare a named endpoint and `.get_endpoint("redis")` to get a reference to it. The number is the **target port** on which the service listens. DCP assigns a separate loopback address and host port for local clients.
+Use `.endpoint("redis", 6379)` to declare a named endpoint and `.get_endpoint("redis")` to get a reference to it. The number is the **target port** on which the service listens. The runtime assigns a separate loopback address and host port for local clients.
 
-| Endpoint name | Fixed target port for a process or container | DCP-assigned target port for a local process |
+| Endpoint name | Fixed target port for a process or container | Dynamic target port for a local process |
 | --- | --- | --- |
 | `http` | `.http_endpoint(8080)` | `.http_endpoint("PORT")` |
 | `https` | `.https_endpoint(8443)` | `.https_endpoint("HTTPS_PORT")` |
@@ -278,7 +303,7 @@ Rust, JavaScript, Python and generic workloads use `EnvStyle::Portable`. For `ad
 | `.reference_as(cache.get_endpoint("redis"), "store")` | `STORE_REDIS_URL` and `STORE_URL` select the same endpoint under a consumer-local alias. |
 | `.env("DB_ADDR", cache.get_endpoint("redis").address())` | `DB_ADDR` contains `host:port`. Endpoint references also provide `.host()`, `.port()` and `.url()`. Explicit `.env()` settings take precedence over generated variables. |
 
-Local processes receive a published loopback address. Containers reach other containers at `<resource>.dev.internal:<target-port>` and local processes through a DCP tunnel at `host.tanzanite.internal:<assigned-port>`. The Host creates a shared network for the participating containers only when a container consumes an endpoint. Treat those containers as peers on the same network. The first tunnel may require an image download and build.
+Local processes receive a published loopback address. Containers reach other containers at `<resource>.dev.internal:<target-port>` and local processes through `host.tanzanite.internal:<assigned-port>`. The Host creates a shared network for the participating containers only when a container consumes an endpoint. Treat those containers as peers on the same network. Microsoft DCP may download and build an image for its first tunnel. The Rust runtime routes connections through the local container network gateway.
 
 The optional [Rust URI resolver](docs/services.md#resolve-logical-http-urls) reads portable and indexed addresses and rotates requests within a scheme. Enable `tanzanite`'s `http` feature for `discovery::HttpClient::new()?.get("https+http://api/products").await?`. Use `https` alone to require TLS.
 
@@ -315,7 +340,7 @@ The API receives the custom connection string in `DB_URL`. A local process gets 
 | `host.add_secret("db-password")` | `TANZANITE_PARAMETER_DB_PASSWORD` | `Parameters__db-password` |
 | `host.add_connection_string("orders")` | `TANZANITE_CONNECTION_STRING_ORDERS` | `ConnectionStrings__orders` |
 
-`.from_env("KEY")` replaces both lookup keys. The Host validates names and references at `build()`, then reads every declared input once at the beginning of `run()`, before preparing projects or starting DCP. Missing inputs fail startup unless you choose one fallback.
+`.from_env("KEY")` replaces both lookup keys. The Host validates names and references at `build()`, then reads every declared input once at the beginning of `run()`, before preparing projects or starting the runtime. Missing inputs fail startup unless you choose one fallback.
 
 - `.default("app")` supplies a literal if the source is absent. Keep credentials out of source code.
 - `.optional()` supplies an empty string for an absent value. Secrets and external connection strings otherwise reject empty values.
@@ -331,7 +356,7 @@ host.add_process("worker", "./worker")
 
 The worker receives `STORE_URL`. An external connection has no workload to wait for. Use `.env("DATABASE_URL", orders)` to choose a different variable name.
 
-**Secret handling.** The Host removes declared source keys from DCP's inherited environment and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and dashboard telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
+**Secret handling.** The Host removes declared source keys from the environment inherited by workloads and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and dashboard telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
 
 ### Health checks and startup dependencies
 
@@ -341,7 +366,7 @@ The [Redis example](examples/redis-api/host/src/main.rs) checks the Redis port a
 | --- | --- |
 | `.wait_tcp(endpoint)` | The named backend port accepts a TCP connection. This is a one-time check on each launch. |
 | `.wait_start(service)` | Every instance is running, regardless of health. |
-| `.wait(service)` | DCP reports the service running, its endpoints are published and every configured check is healthy. Without checks, only the running state and published endpoints are required. |
+| `.wait(service)` | The runtime reports the service running, its endpoints are published and every configured check is healthy. Without checks, only the running state and published endpoints are required. |
 | `.wait_completion(task)` | A process marked with `.run_to_completion()` has exited with code 0. Failure stops startup and the Host cleans up the session. |
 
 Pass a resource handle directly to `.wait()` or `.wait_completion()`. Resource names and owned references from `.resource_ref()` also work. Passing an endpoint to `.wait()` selects the owning service. Use `.wait_tcp()` to check only that endpoint. The Host validates wait targets and rejects cycles before building any registered projects.
@@ -369,7 +394,7 @@ host.add_process("api", "./api")
     .wait_completion(migration);
 ```
 
-Standalone tasks such as builds still run in declaration order before services. A task that waits on a resource, consumes an endpoint address or is the target of `.wait_completion()` runs alongside the services according to its dependencies. Only explicit waits delay a dependent. An address reference by itself supplies configuration as soon as DCP allocates the address. Tasks cannot expose ports or declare health checks. Restarting a service reuses successful task results for the current session.
+Standalone tasks such as builds still run in declaration order before services. A task that waits on a resource, consumes an endpoint address or is the target of `.wait_completion()` runs alongside the services according to its dependencies. Only explicit waits delay a dependent. An address reference by itself supplies configuration as soon as the runtime allocates the address. Tasks cannot expose ports or declare health checks. Restarting a service reuses successful task results for the current session.
 
 #### Configure a check
 
@@ -465,7 +490,7 @@ host.add_turbo_task("web", web, "dev")?
 
 The standalone `build-web` task runs before both services. To let the API start during the build, save the handle returned by `add_turbo_build(...)?` as `assets` and add `.wait_completion(assets)` to the web service.
 
-Workspace paths are relative to the Host working directory. Both integrations support multiple calls to `.filter()` and pass the selectors to the respective tool unchanged. pnpm requires `pnpm-workspace.yaml`, and Turbo requires `turbo.json` or `turbo.jsonc`. Add `PORT` and `API_URL` to the dev task's `passThroughEnv` so the web server receives its port and the API URL. Register each server that needs a port as its own Host resource with a package filter so you can inspect it individually with `ps` and `logs`. The PID belongs to the command DCP launches.
+Workspace paths are relative to the Host working directory. Both integrations support multiple calls to `.filter()` and pass the selectors to the respective tool unchanged. pnpm requires `pnpm-workspace.yaml`, and Turbo requires `turbo.json` or `turbo.jsonc`. Add `PORT` and `API_URL` to the dev task's `passThroughEnv` so the web server receives its port and the API URL. Register each server that needs a port as its own Host resource with a package filter so you can inspect it individually with `ps` and `logs`. The PID belongs to the command the runtime launches.
 
 To register a one-off pnpm script, use `host.add_pnpm_script("lint", workspace, "lint")?.run_to_completion();`. This standalone task runs before services start. Use [startup dependencies](#health-checks-and-startup-dependencies) to run a task after a service becomes ready. If the Host defines only one-off tasks, it cleans up the session and exits after the last task finishes. [Example with a Python API and a Node.js web app](examples/monorepo/README.md)
 
@@ -479,7 +504,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 
 ## Test and publish an application
 
-- Add [`tanzanite-testing`](docs/services.md#write-integration-tests) for in-process DCP fixtures with status, logs, HTTP clients, controls and explicit teardown. `TestApp::start(host).await?` skips the browser and CLI registration.
+- Add [`tanzanite-testing`](docs/services.md#write-integration-tests) for in-process test fixtures with status, logs, HTTP clients, controls and explicit teardown. `TestApp::start(host).await?` skips the browser and CLI registration.
 - Run `tanzanite publish` to generate `artifacts/compose/compose.yaml` and `.env.example` without launching the application or resolving credentials. Processes require `.publish_image(...)` or `.publish_dockerfile(...)`.
 - Check the generated configuration with `tanzanite deploy --dry-run`. Run `tanzanite deploy` to build and start the project in the selected Docker context. Use `tanzanite down` to remove the deployment and keep its data volumes. See the [Compose guide](docs/compose.md) for inputs, readiness and cleanup.
 
@@ -487,7 +512,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 
 | Path | Purpose |
 | --- | --- |
-| `crates/tanzanite` | Host, application model, DCP, telemetry, embedded dashboard, Compose and optional [integrations](crates/README.md#choose-an-integration) |
+| `crates/tanzanite` | Host, application model, Rust runtime, Microsoft DCP adapter, telemetry, embedded dashboard, Compose and optional [integrations](crates/README.md#choose-an-integration) |
 | `crates/tanzanite-cli` | Project creation, diagnostics, resource control, Compose publication and deployment |
 | `crates/tanzanite-testing` | Dev dependency for tests against an isolated application |
 | [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
@@ -570,7 +595,9 @@ Packaged releases work with the default settings. You can use the following sett
 
 | Setting | Purpose |
 | --- | --- |
-| `TANZANITE_DCP_PATH` | Overrides DCP selection with an explicit executable path. |
+| `TANZANITE_RUNTIME` | Selects `rust` or `microsoft` for local runs and integration tests. See [Choose a runtime](#choose-a-runtime). |
+| `TANZANITE_CONTAINER_RUNTIME` | Selects `docker` or `podman` for containers in the Rust runtime. |
+| `TANZANITE_DCP_PATH` | Sets an explicit executable path for Microsoft DCP. |
 | `TANZANITE_DCP_AUTO_INSTALL` | Set to `0` to prevent downloading DCP on a cache miss. Defaults to `1`. |
 | `TANZANITE_CACHE_DIR` | Overrides the user-specific cache directory for the bundled DCP and the Host’s verified NuGet package. Defaults to `~/Library/Caches/tanzanite` on macOS, `$XDG_CACHE_HOME/tanzanite` or `~/.cache/tanzanite` on Linux, and `%LOCALAPPDATA%\tanzanite` on Windows. |
 | `TANZANITE_DATA_DIR` | Sets the private, absolute data directory used for persistent generated integration credentials and initialization SQL for persistent containers. |
@@ -587,7 +614,7 @@ TANZANITE_TEST_ARCHIVE="$PWD/dist/tanzanite-aarch64-apple-darwin.tar.gz" \
   cargo test --locked -p tanzanite-cli --test bundle_smoke -- --ignored
 ```
 
-The package smoke test uses a process-only Host to check startup, JSON status, custom commands, logs, stdin on Unix and shutdown. It also moves the CLI to another directory and runs it again to verify that it reuses the DCP cache.
+The package smoke test first checks that a Host configured for Rust starts without extracting DCP. It exercises both runtimes with a process-only Host, checking startup, JSON status, custom commands, logs, stdin on Unix and shutdown. It also moves the CLI to another directory and runs it again to verify that it reuses the DCP cache.
 
 With pnpm 12 and Turbo 2.10 or later, you can verify how many times dependencies are installed. The test counts actual install hook invocations in a temporary workspace while exercising direct commands, nested pnpm calls, Turbo builds, and Host restarts. The pnpm and Redis tests use the debug CLI built by Cargo by default. Set `TANZANITE_DCP_PATH` to use an installed DCP, or `TANZANITE_TEST_CLI` to test a packaged CLI instead. Turbo is resolved from `PATH` unless you supply `TANZANITE_TEST_TURBO`.
 
@@ -596,7 +623,7 @@ TANZANITE_DCP_PATH=/absolute/path/to/dcp TANZANITE_TEST_TURBO=/absolute/path/to/
   cargo test --locked -p tanzanite-cli --test pnpm_install -- --ignored
 ```
 
-The Redis, container options and container discovery tests need a running container engine with `redis:7` already pulled. Set `TANZANITE_TEST_ENGINE` to the engine DCP is using so the tests can inspect the containers. The discovery test also builds a DCP tunnel client. For an offline build set `TANZANITE_TUNNEL_BASE_IMAGE=redis:7` to reuse the local image. For Docker Desktop, run the following commands.
+The Redis, container options and container discovery tests need a running container engine with `redis:7` already pulled. Set `TANZANITE_TEST_ENGINE` to the engine the runtime is using so the tests can inspect the containers. With Microsoft DCP the discovery test also builds a tunnel client. For an offline build set `TANZANITE_TUNNEL_BASE_IMAGE=redis:7` to reuse the local image. For Docker Desktop, run the following commands.
 
 ```sh
 docker pull redis:7
@@ -606,7 +633,7 @@ TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite --all-features --t
 TANZANITE_TEST_ENGINE=docker cargo test --locked -p tanzanite --all-features --test container_discovery -- --ignored
 ```
 
-Run the local DCP integration tests for process cleanup, startup tasks, environment injection, secret masking and dashboard lifecycle.
+Run the process integration tests for cleanup, startup tasks, environment injection, secret masking and dashboard lifecycle. The pinned DCP test specifically exercises Microsoft DCP. Prefix the Host and CLI tests with `TANZANITE_RUNTIME=rust` to exercise the built-in runtime.
 
 ```sh
 cargo test --locked -p tanzanite --all-features --lib dcp::pinned_dcp -- --ignored
@@ -618,7 +645,7 @@ cargo test --locked -p tanzanite-cli --test dashboard -- --ignored
 The testing crate also exercises replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Pre-pull `redis:7`, `postgres:17`, `mysql:8.4` and `caddy:2-alpine` before running the container suite.
 
 ```sh
-cargo test --locked -p tanzanite-testing --test session -- --ignored
+cargo test --locked -p tanzanite-testing --test session -- --ignored --skip http_worker --skip tls_worker
 cargo test --locked -p tanzanite-testing --test containers -- --ignored
 cargo test --locked -p tanzanite --all-features --lib all_grpc_services -- --ignored
 ```

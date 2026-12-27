@@ -12,7 +12,7 @@ docker compose -f artifacts/compose/compose.yaml port web 8080
 tanzanite down
 ```
 
-- `publish` builds the Host binary, validates the model and writes `compose.yaml` and `.env.example`. It skips application builds, DCP, health probes, lifecycle hooks and secret resolution. Generated files can be refreshed in place. The publisher refuses to replace unrelated files.
+- `publish` builds the Host binary, validates the model and writes `compose.yaml` and `.env.example`. It skips application builds, local runtime startup, health probes, lifecycle hooks and secret resolution. Generated files can be refreshed in place. The publisher refuses to replace unrelated files.
 - `deploy --dry-run` resolves inputs and runs `docker compose config --quiet` without starting containers or saving generated credentials. `deploy` runs `docker compose up --detach --build --wait` using the active Docker context. Verify the context before deploying. Generated file paths are printed after success.
 - The default output is `artifacts/compose` under the caller's directory. `-o` or `--output` sets a different directory. Use `--manifest-path` and `--bin` to select the Host. The only target is `--format compose`, also spelled `docker-compose`.
 - In Rust, call `host.build()?.publish("out")?` to generate files from the validated model. Use `run()` as the normal Host entry point for CLI publication.
@@ -40,7 +40,7 @@ host.add_process("web", "./web")
     .wait_start(api);
 ```
 
-During local development, `add_dockerfile` uses DCP's native image build. The context is relative to the Host package. A custom Dockerfile is relative to its context. Pass only public values to `build_arg` because image history can expose arguments.
+During local development, `add_dockerfile` builds the image through Microsoft DCP or the Rust runtime’s Docker or Podman CLI. The context is relative to the Host package. A custom Dockerfile is relative to its context. Pass only public values to `build_arg` because image history can expose arguments.
 
 To publish a local process, choose `.publish_image("registry.example.com/team/api:1")` or `.publish_dockerfile("../api")`. The image must supply its own entrypoint and listen on a container interface. The publisher passes declared arguments in order. A dynamic process endpoint receives a deterministic target port starting at 8080. All published ports are bound to dynamically chosen loopback ports on the Docker host. Internal clients use Compose service names and target ports. The [environment variable names](services.md#environment-variables-by-consumer) match local development. For example, `web` receives `API_URL` and `API_HTTP_URL` with the value `http://api:8080`.
 
@@ -60,7 +60,7 @@ The generated Compose project uses a name derived from the Host directory. Build
 
 Use `docker compose -f artifacts/compose/compose.yaml --profile manual up -d` to include the manual services. Run `tanzanite down` in the same Docker context and with the same project name to remove containers and networks, including the manual profile. It reads the generated `compose.yaml` and `.env.example` from the output directory, so no Host rebuild or credentials are needed. Pass the same `-o` if you changed directories. Volumes are preserved.
 
-The built-in database integrations have image-specific probes. Generated HTTP probes need curl or wget and generated TCP probes need netcat or Bash. If the image lacks those tools, use `publish_health_check` with a command the image supports. This is also required for custom Rust health callbacks. Session certificates, the local dashboard, DCP tunnels, interactive stdin, lifecycle callbacks and custom Host commands stay local. Provision deployment TLS and telemetry separately.
+The built-in database integrations have image-specific probes. Generated HTTP probes need curl or wget and generated TCP probes need netcat or Bash. If the image lacks those tools, use `publish_health_check` with a command the image supports. This is also required for custom Rust health callbacks. Session certificates, the local dashboard, container-to-host tunnels, interactive stdin, lifecycle callbacks and custom Host commands stay local. Provision deployment TLS and telemetry separately.
 
 ## Supply inputs
 
