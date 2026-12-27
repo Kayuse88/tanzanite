@@ -154,6 +154,8 @@ async fn run_session(
         let _watches = client.watch(&observed, &model);
         let api = Api {
             run_id,
+            runtime,
+            startup_complete: Default::default(),
             debug_languages,
             collector,
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
@@ -331,7 +333,14 @@ fn signals(stop: CancellationToken) -> Result<tokio::task::JoinSet<Result<()>>> 
         std::thread::Builder::new()
             .name("tanzanite-parent".into())
             .spawn(move || {
-                let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+                use std::io::Read;
+                // The parent owns shutdown until it explicitly hands off a
+                // ready Host. EOF, including CLI failure during startup, stops it.
+                let mut message = [0; 7];
+                let mut pipe = io::stdin().lock();
+                if pipe.read_exact(&mut message).is_ok() && &message == b"detach\n" {
+                    return;
+                }
                 stop.cancel();
             })?;
     }
@@ -444,6 +453,8 @@ async fn run_resources(
         .iter()
         .any(|r| r.lifecycle == ResourceLifecycle::Service)
     {
+        api.startup_complete
+            .store(true, std::sync::atomic::Ordering::Release);
         eprintln!("Application ready");
     }
     if let Some(ready) = ready {

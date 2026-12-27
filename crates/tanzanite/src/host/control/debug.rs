@@ -115,6 +115,8 @@ mod tests {
             .unwrap();
         let api = Api {
             run_id: Uuid::new_v4(),
+            runtime: crate::Runtime::Rust,
+            startup_complete: Default::default(),
             debug_languages: Default::default(),
             ca: None,
             collector: None,

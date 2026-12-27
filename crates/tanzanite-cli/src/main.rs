@@ -1,18 +1,22 @@
 mod bundle;
 mod dap;
+mod logs;
+mod output;
 mod project;
+mod run;
 mod scaffold;
 mod session;
+mod skill;
 mod tools;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 
-use anyhow::{Context, Result};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use anyhow::Result;
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use serde_json::json;
 use tanzanite::Runtime;
-use tokio::process::Command;
 
 #[derive(Parser)]
 #[command(
@@ -24,6 +28,9 @@ struct Cli {
     /// Cargo manifest of the Host package or workspace
     #[arg(long, global = true, value_name = "PATH")]
     manifest_path: Option<PathBuf>,
+    /// Emit JSON on stdout. Foreground run and logs --follow use newline-delimited JSON.
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     command: Action,
 }
@@ -53,6 +60,9 @@ enum Action {
     },
     /// Check toolchains, the selected runtime and local container engines
     Doctor(RuntimeOptions),
+    /// Inspect or install the bundled Tanzanite agent skill
+    #[command(visible_alias = "skills")]
+    Skill(skill::Options),
     /// Materialize the packaged CLI's DCP on request from a Microsoft runtime Host
     #[command(hide = true)]
     ResolveBundledDcp,
@@ -90,12 +100,32 @@ enum Action {
     Dap(dap::Options),
     /// Show resource state, process IDs and allocated endpoints
     Ps {
-        /// Print machine-readable resource details, commands and replica states
-        #[arg(long)]
-        json: bool,
         /// Select a specific run ID
         #[arg(long)]
         run: Option<String>,
+    },
+    /// List active Hosts for this workspace
+    Sessions {
+        /// Include Hosts in other workspaces
+        #[arg(long, conflicts_with = "manifest_path")]
+        all: bool,
+    },
+    /// Wait for a local service to reach a state
+    Wait {
+        #[command(flatten)]
+        target: ResourceTarget,
+        /// Ready requires Running and, when configured, Healthy
+        #[arg(long, value_enum, default_value = "ready")]
+        until: session::Condition,
+        /// Maximum seconds to wait
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
+        timeout: u64,
+    },
+    /// Gracefully shut down the specified Host and its resources
+    Shutdown {
+        /// Exact run ID from sessions or run --detach
+        #[arg(long)]
+        run: String,
     },
     /// Read a resource's console output
     Logs {
@@ -104,6 +134,9 @@ enum Action {
         /// Continue streaming new output
         #[arg(short, long)]
         follow: bool,
+        /// Return only the last N lines of a log snapshot
+        #[arg(long, conflicts_with = "follow")]
+        tail: Option<usize>,
         /// Console output stream
         #[arg(long, value_enum, default_value = "stdout")]
         source: Source,
@@ -161,6 +194,12 @@ struct RunOptions {
     /// Run without the local dashboard
     #[arg(long)]
     no_dashboard: bool,
+    /// Return after the Host is ready and keep it running without this CLI
+    #[arg(long, short = 'd')]
+    detach: bool,
+    /// Maximum seconds to wait for a detached Host to start, after building it
+    #[arg(long, requires = "detach", value_parser = clap::value_parser!(u64).range(1..))]
+    timeout: Option<u64>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -171,11 +210,36 @@ enum Source {
 
 #[tokio::main]
 async fn main() {
-    let cli = Cli::parse();
+    let mut matches = Cli::command().try_get_matches().unwrap_or_else(|error| {
+        if error.use_stderr()
+            && std::env::args_os()
+                .take_while(|a| a != "--")
+                .any(|a| a == "--json")
+        {
+            // Clap diagnostics can quote arbitrary input, including a line passed to send.
+            output::report(
+                "cli",
+                &output::error("invalid_arguments", error.kind().to_string()),
+            );
+            std::process::exit(error.exit_code());
+        }
+        error.exit()
+    });
+    let name = match matches.subcommand() {
+        Some(("skill", sub)) => format!("skill {}", sub.subcommand_name().unwrap_or_default()),
+        Some((command, _)) => command.to_owned(),
+        None => "cli".to_owned(),
+    };
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|err| err.exit());
+    let json = cli.json;
     match execute(cli).await {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("tanzanite: {error:#}");
+            if json {
+                output::report(&name, &error);
+            } else {
+                eprintln!("tanzanite: {error:#}");
+            }
             std::process::exit(1);
         }
     }
@@ -183,10 +247,44 @@ async fn main() {
 
 async fn execute(cli: Cli) -> Result<i32> {
     let manifest = cli.manifest_path.as_deref();
+    let json = cli.json;
     match cli.command {
-        Action::Run(options) => run(manifest, options).await,
+        Action::Run(options) => run::run(manifest, options, json).await,
+        Action::Dap(_) if json => Err(output::error(
+            "invalid_arguments",
+            "DAP owns stdout. Omit --json.",
+        )),
         Action::Dap(options) => dap::run(manifest, options).await,
-        Action::Ps { run, json } => {
+        Action::Skill(options) => skill::execute(options, json),
+        Action::Sessions { all } => {
+            let workspace = if all {
+                None
+            } else {
+                Some(project::workspace_root(&project::locate_manifest(manifest)?).await?)
+            };
+            session::list(workspace.as_deref(), json).await?;
+            Ok(0)
+        }
+        Action::Shutdown { run } => {
+            let host = current_session(manifest, Some(&run)).await?;
+            host.shutdown().await?;
+            if json {
+                output::emit(json!({"ok":true,"command":"shutdown","run_id":run}))?;
+            } else {
+                println!("Stopped Host {run}");
+            }
+            Ok(0)
+        }
+        Action::Wait {
+            target,
+            until,
+            timeout,
+        } => {
+            let host = current_session(manifest, target.run.as_deref()).await?;
+            host.wait(&target.resource, until, timeout, json).await?;
+            Ok(0)
+        }
+        Action::Ps { run } => {
             let session = current_session(manifest, run.as_deref()).await?;
             if json {
                 session.print_json()?;
@@ -196,52 +294,66 @@ async fn execute(cli: Cli) -> Result<i32> {
             Ok(0)
         }
         Action::New { path, options } => {
-            scaffold::create(&path, true, options)?;
+            scaffold::create(&path, true, options, json)?;
             Ok(0)
         }
         Action::Init { path, options } => {
-            scaffold::create(&path, false, options)?;
+            scaffold::create(&path, false, options, json)?;
             Ok(0)
         }
         Action::Add {
             integration,
             sdk_path,
         } => {
-            scaffold::add(manifest, &integration, sdk_path.as_deref()).await?;
+            scaffold::add(manifest, &integration, sdk_path.as_deref(), json).await?;
             Ok(0)
         }
-        Action::Doctor(options) => tools::doctor(options.selected()?.unwrap_or_default()).await,
+        Action::Doctor(options) => {
+            tools::doctor(options.selected()?.unwrap_or_default(), json).await
+        }
         Action::ResolveBundledDcp => {
             serde_json::to_writer(io::stdout(), &bundle::install_embedded()?)?;
             Ok(0)
         }
-        Action::Publish(options) => tools::publish(manifest, options, "publish").await,
+        Action::Publish(options) => tools::publish(manifest, options, "publish", json).await,
         Action::Deploy { options, dry_run } => {
             tools::publish(
                 manifest,
                 options,
                 if dry_run { "validate" } else { "deploy" },
+                json,
             )
             .await
         }
-        Action::Down { output } => tools::down(&output).await,
+        Action::Down { output } => tools::down(&output, json).await,
         Action::Command { target, command } => {
-            current_session(manifest, target.run.as_deref())
-                .await?
-                .post(&["resources", &target.resource, "commands", &command], None)
+            let host = current_session(manifest, target.run.as_deref()).await?;
+            host.post(&["resources", &target.resource, "commands", &command], None)
                 .await?;
+            if json {
+                output::emit(
+                    json!({"ok":true, "command":"command", "run_id":host.descriptor.run_id,
+                    "resource":target.resource, "name":command}),
+                )?;
+            }
             Ok(0)
         }
         Action::Send { target, line } => {
-            current_session(manifest, target.run.as_deref())
-                .await?
-                .post(&["resources", &target.resource, "input"], Some(line))
+            let host = current_session(manifest, target.run.as_deref()).await?;
+            host.post(&["resources", &target.resource, "input"], Some(line))
                 .await?;
+            if json {
+                output::emit(
+                    json!({"ok":true, "command":"send", "run_id":host.descriptor.run_id,
+                    "resource":target.resource}),
+                )?;
+            }
             Ok(0)
         }
         Action::Logs {
             target,
             follow,
+            tail,
             source,
         } => {
             let session = current_session(manifest, target.run.as_deref()).await?;
@@ -249,19 +361,41 @@ async fn execute(cli: Cli) -> Result<i32> {
                 Source::Stdout => "stdout",
                 Source::Stderr => "stderr",
             };
-            session.logs(&target.resource, follow, source).await?;
+            let response = session.logs(&target.resource, follow, source).await?;
+            logs::print(
+                response,
+                &session.descriptor.run_id,
+                &target.resource,
+                source,
+                follow,
+                tail,
+                json,
+            )
+            .await?;
             Ok(0)
         }
-        Action::Start(target) => control(manifest, target, "start").await,
-        Action::Stop(target) => control(manifest, target, "stop").await,
-        Action::Restart(target) => control(manifest, target, "restart").await,
+        Action::Start(target) => control(manifest, target, "start", json).await,
+        Action::Stop(target) => control(manifest, target, "stop", json).await,
+        Action::Restart(target) => control(manifest, target, "restart", json).await,
     }
 }
 
-async fn control(manifest: Option<&Path>, target: ResourceTarget, action: &str) -> Result<i32> {
+async fn control(
+    manifest: Option<&Path>,
+    target: ResourceTarget,
+    action: &str,
+    json: bool,
+) -> Result<i32> {
     let session = current_session(manifest, target.run.as_deref()).await?;
     session.control(&target.resource, action).await?;
-    println!("{}", target.resource);
+    if json {
+        output::emit(
+            json!({"ok":true, "command":action, "run_id":session.descriptor.run_id,
+            "resource":target.resource}),
+        )?;
+    } else {
+        println!("{}", target.resource);
+    }
     Ok(0)
 }
 
@@ -276,67 +410,6 @@ async fn current_session(
         Some(project::workspace_root(&path).await?)
     };
     session::select(workspace.as_deref(), run).await
-}
-
-async fn run(manifest: Option<&Path>, options: RunOptions) -> Result<i32> {
-    let runtime = options.runtime.selected()?;
-    let shutdown = termination();
-    tokio::pin!(shutdown);
-    let host = tokio::select! {
-        biased;
-        signal = &mut shutdown => return Ok(signal?),
-        host = project::build(manifest, options.bin.as_deref()) => host?,
-    };
-    let id = uuid::Uuid::new_v4().to_string();
-    let mut command = Command::new(&host.executable);
-    if options.open {
-        command
-            .env("TANZANITE_DASHBOARD", "1")
-            .env("TANZANITE_DASHBOARD_OPEN", "1");
-    } else if options.no_dashboard {
-        command
-            .env("TANZANITE_DASHBOARD", "0")
-            .env("TANZANITE_DASHBOARD_OPEN", "0");
-    } else if options.no_open {
-        command.env("TANZANITE_DASHBOARD_OPEN", "0");
-    }
-    if let Some(runtime) = runtime {
-        command.env("TANZANITE_RUNTIME", runtime.to_string());
-    }
-    bundle::configure_host(&mut command, runtime)?;
-    command
-        .current_dir(&host.directory)
-        .env_remove("TANZANITE_PUBLISH_DIR")
-        .env_remove("TANZANITE_PUBLISH_MODE")
-        .env("TANZANITE_RUN_ID", &id)
-        .env("TANZANITE_HOST_DIR", &host.directory)
-        // Keep the original variable for projects written against the 0.1 CLI.
-        .env("TANZANITE_APPHOST_DIR", &host.directory)
-        .env("TANZANITE_WORKSPACE", &host.workspace)
-        .env("TANZANITE_CLI_PARENT", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit());
-    // Keep terminal signals on the CLI. Closing the inherited pipe requests
-    // graceful shutdown even before the Host has published its local API.
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    command.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("could not launch {}", host.executable.display()))?;
-    let liveness = child.stdin.take().context("missing Host control pipe")?;
-    eprintln!("Tanzanite run {id}");
-    let status = tokio::select! {
-        result = child.wait() => result?,
-        signal = &mut shutdown => {
-            signal?;
-            drop(liveness);
-            child.wait().await?
-        },
-    };
-    Ok(exit_code(status))
 }
 
 fn exit_code(status: ExitStatus) -> i32 {

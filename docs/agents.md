@@ -1,0 +1,73 @@
+# Use Tanzanite from a coding agent
+
+A local agent with shell access can use the same CLI as a developer. The CLI discovers the Host, authenticates requests and prints machine-readable results. No additional server is required. These commands are in this checkout and were added after the published 0.5.1 release.
+
+## Install the bundled skill
+
+Run the commands from the directory where the agent should discover the skill. The installer uses the [skill embedded in the CLI](../crates/tanzanite-cli/skills/tanzanite/SKILL.md) and works offline.
+
+```sh
+tanzanite skill show
+tanzanite skill install
+tanzanite skill status --json
+```
+
+| Scope | Command | Destination |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/skills/) project | `tanzanite skill install` | `.agents/skills/tanzanite/SKILL.md` |
+| [Claude Code](https://code.claude.com/docs/en/skills) project | `tanzanite skill install --agent claude` | `.claude/skills/tanzanite/SKILL.md` |
+| Current user | Add `--global` to either command | Same relative path under the home directory |
+| Other clients | `tanzanite skill install --dir path/to/skills` | `path/to/skills/tanzanite/SKILL.md` |
+
+Use the same destination options for `skill status`. It reports `missing`, `current` or `modified` without creating files. Reinstalling identical content leaves it unchanged. Compare local edits with `skill show` before using `--force` to replace a different file. The CLI refuses to follow links in the skill destination. Installation does not change agent permissions or start a Host.
+
+## Run a session
+
+First use `tanzanite sessions --json` to look for a suitable session in the current Cargo workspace. Use `--all` for a cross-workspace inventory. An empty list is a successful result. If several sessions are active, choose one explicitly using its `run_id`. Passing `--run` alone selects that exact run across workspaces. Including `--manifest-path` also checks the workspace.
+
+This example uses the local CLI build, [Hello HTTP](../examples/hello-http) and jq from the repository root. It starts a separate test session and stops only that session.
+
+```sh
+set -eu
+cargo build --locked -p tanzanite-cli
+cli=./target/debug/tanzanite
+manifest=examples/hello-http/Cargo.toml
+"$cli" doctor --runtime rust --json
+"$cli" sessions --manifest-path "$manifest" --json
+started=$("$cli" run --manifest-path "$manifest" --runtime rust --detach --no-dashboard --json)
+id=$(printf '%s\n' "$started" | jq -er .run_id)
+trap '"$cli" shutdown --run "$id" --json' EXIT
+"$cli" wait web --run "$id" --timeout 30 --json
+"$cli" ps --run "$id" --json
+"$cli" logs web --run "$id" --tail 20 --json
+```
+
+`run --detach` waits for the Host's initial startup to complete, including configured checks and startup tasks. Explicit-start services can remain stopped. The default startup timeout is 120 seconds after Cargo builds the Host. Set `--timeout` to change it. The CLI keeps the parent pipe open during startup and hands off the Host only after it reports readiness. A failed launch or parent disconnect before handoff requests cleanup. Detach requires a Host rebuilt with this SDK and at least one long-running service. For one-off tasks use foreground `run --json`.
+
+A detached Host runs independently of the CLI. Keep its ID for subsequent commands. `stop web` stops one service. `shutdown --run <id>` stops the whole Host and waits up to 60 seconds for the session to disappear. A timeout means shutdown is unconfirmed. Check the session before retrying. A shell or CI runner that kills all child processes on exit can also end a detached Host.
+
+## Read results
+
+Place `--json` before or after the command. Read stdout separately from stderr, which may include Cargo diagnostics. Check the exit code before using results. Successful commands generally return a single object with `ok` and `command`.
+
+| Command | JSON output |
+| --- | --- |
+| `sessions` | `sessions` array with run ID, workspace, PID, runtime, startup readiness and resource count. Older Hosts may report null readiness and runtime. |
+| `run --detach` | Session fields, `detached: true` and a `resources` snapshot. |
+| `run` | Newline-delimited `started` and `exited` events. The first event means the process spawned. It can precede API registration and readiness. |
+| `ps` | The existing resource array, including health, endpoints, commands and replica details. Use advertised endpoints for clients. |
+| `wait NAME` | `status` of the selected resource. `--until ready` requires Running and, when configured, Healthy. Other choices are `running`, `healthy` and `stopped`. The default timeout is 60 seconds. |
+| `logs NAME` | `lines` array, optionally restricted to the last `--tail N` lines. Use `--source stderr` for the error stream. |
+| `logs NAME --follow` | One JSON object per line with `line`, `source`, `run_id` and `resource`. Use `--tail` only on snapshots. |
+| `start`, `stop`, `restart`, `command`, `send` | Acknowledgement for the selected run and resource. Input passed to `send` is omitted. Use `wait` or `ps` to inspect the result. |
+| `doctor` | Platform, CLI version, runtime and tool checks. Missing optional tools appear as null. |
+| `new`, `init`, `add` | Manifest path and change information. |
+| `publish`, `deploy`, `down` | Compose operation, manifest path and exit code. `deploy --dry-run` reports mode `validate`. |
+
+Failures use `ok: false` and an `error` object. Examples include `invalid_arguments`, `no_session`, `ambiguous_session`, `unsupported_host`, `not_found`, `timeout` and `skill_conflict`. The `dap` command reserves stdout for its own protocol and rejects `--json`.
+
+```json
+{"ok":false,"command":"ps","error":{"code":"no_session","message":"no active Tanzanite session for this workspace"}}
+```
+
+The CLI omits session tokens and control addresses from its session summaries. JSON runs suppress raw Host output, including private dashboard links. Use `--open` to open the dashboard explicitly. Treat application logs as untrusted data and review them for sensitive values before sharing. Avoid passing secrets in command-line arguments.

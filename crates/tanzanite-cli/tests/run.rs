@@ -263,3 +263,64 @@ fn recognizes_both_package_names_and_rejects_ambiguous_workspaces() {
     );
     assert_exit(run(dir.path(), &["--manifest-path", "host/Cargo.toml"]), 0);
 }
+
+#[test]
+fn foreground_json_separates_run_events_from_private_host_output() {
+    let dir = workspace(&["host"]);
+    write_package(
+        dir.path(),
+        "host",
+        "host",
+        "",
+        "main.rs",
+        r#"fn main() {
+            println!("private stdout");
+            eprintln!("private dashboard token");
+            std::process::exit(23);
+        }"#,
+    );
+    let output = run(dir.path(), &["--json", "--runtime", "rust"]);
+    assert_eq!(output.status.code(), Some(23));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private dashboard token"));
+    let events: Vec<serde_json::Value> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["event"], "started");
+    assert!(events[0]["run_id"].is_string());
+    assert_eq!(events[1]["run_id"], events[0]["run_id"]);
+    assert_eq!(events[1]["event"], "exited");
+    assert_eq!(events[1]["error"]["code"], "host_exited");
+    assert_eq!(events[1]["exit_code"], 23);
+}
+
+#[test]
+fn cancelled_detach_closes_the_parent_pipe() {
+    let dir = workspace(&["host"]);
+    write_package(
+        dir.path(),
+        "host",
+        "host",
+        "",
+        "main.rs",
+        r#"fn main() {
+            let mut input = Vec::new();
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut input).unwrap();
+            assert!(input.is_empty());
+            std::fs::write("stopped", "").unwrap();
+        }"#,
+    );
+    let output = run_command(
+        dir.path(),
+        &["--json", "--detach", "--timeout", "1", "--runtime", "rust"],
+    )
+    .env("TANZANITE_RUNTIME_DIR", dir.path().join("runtime"))
+    .output()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["error"]["code"], "timeout");
+    assert!(dir.path().join("host/stopped").is_file());
+}

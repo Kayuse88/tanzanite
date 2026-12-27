@@ -6,13 +6,18 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{redirect::Policy, Client, Response, Url};
+use serde_json::json;
 use tanzanite::{sessions_dir, ResourceStatus, SessionDescriptor};
-use tokio::io::AsyncWriteExt;
+use tokio::time::{sleep, timeout};
+
+use crate::output;
 
 pub struct ActiveSession {
     pub descriptor: SessionDescriptor,
     pub resources: Vec<ResourceStatus>,
-    snapshot: serde_json::Value,
+    pub snapshot: serde_json::Value,
+    pub ready: Option<bool>,
+    pub runtime: Option<String>,
     client: Client,
 }
 
@@ -24,7 +29,7 @@ fn host_url(address: SocketAddr, segments: &[&str]) -> Result<Url> {
     Ok(url)
 }
 
-pub async fn select(workspace: Option<&Path>, run: Option<&str>) -> Result<ActiveSession> {
+async fn discover(workspace: Option<&Path>, run: Option<&str>) -> Result<Vec<ActiveSession>> {
     let client = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
@@ -73,8 +78,17 @@ pub async fn select(workspace: Option<&Path>, run: Option<&str>) -> Result<Activ
         {
             continue;
         }
-        let snapshot: serde_json::Value = checked(response)
-            .await?
+        let response = checked(response).await?;
+        let ready = response
+            .headers()
+            .get("x-tanzanite-ready")
+            .and_then(|value| value.to_str().ok()?.parse().ok());
+        let runtime = response
+            .headers()
+            .get("x-tanzanite-runtime")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let snapshot: serde_json::Value = response
             .json()
             .await
             .context("invalid Host resource list")?;
@@ -83,34 +97,71 @@ pub async fn select(workspace: Option<&Path>, run: Option<&str>) -> Result<Activ
             resources: serde_json::from_value(snapshot.clone())
                 .context("invalid resource details")?,
             snapshot,
+            ready,
+            runtime,
             client: client.clone(),
         });
     }
-    if active.is_empty() {
-        if let Some(id) = run {
-            bail!("no active Tanzanite session with run ID {id}");
+    active.sort_by(|a, b| a.descriptor.run_id.cmp(&b.descriptor.run_id));
+    Ok(active)
+}
+
+pub async fn list(workspace: Option<&Path>, json: bool) -> Result<()> {
+    let sessions = discover(workspace, None).await?;
+    if json {
+        // SessionDescriptor also contains the private control token and address.
+        let items: Vec<_> = sessions.iter().map(ActiveSession::summary).collect();
+        output::emit(json!({"ok":true, "command":"sessions", "sessions":items}))?;
+    } else {
+        println!("{:<36}  {:>7}  WORKSPACE", "RUN", "PID");
+        for host in sessions {
+            let d = &host.descriptor;
+            println!("{:<36}  {:>7}  {}", d.run_id, d.pid, d.workspace.display());
         }
-        bail!("no active Tanzanite session for this workspace");
     }
+    Ok(())
+}
+
+pub async fn select(workspace: Option<&Path>, run: Option<&str>) -> Result<ActiveSession> {
+    let mut active = discover(workspace, run).await?;
     if active.len() > 1 {
-        let mut ids: Vec<_> = active
+        let ids: Vec<_> = active
             .iter()
             .map(|s| s.descriptor.run_id.as_str())
             .collect();
-        ids.sort_unstable();
-        bail!(
-            "multiple active sessions; select one with --run: {}",
-            ids.join(", ")
-        );
+        return Err(output::error(
+            "ambiguous_session",
+            format!(
+                "multiple active sessions; select one with --run: {}",
+                ids.join(", ")
+            ),
+        ));
     }
-    Ok(active.pop().unwrap())
+    active.pop().ok_or_else(|| {
+        output::error(
+            "no_session",
+            match run {
+                Some(id) => format!("no active Tanzanite session with run ID {id}"),
+                None => "no active Tanzanite session for this workspace".into(),
+            },
+        )
+    })
 }
 
 async fn checked(response: Response) -> Result<Response> {
     let status = response.status();
     if !status.is_success() {
         let detail = response.text().await.unwrap_or_default();
-        bail!("Host returned {status}: {}", detail.trim());
+        let code = match status.as_u16() {
+            404 => "not_found",
+            409 => "conflict",
+            401 | 403 => "access_denied",
+            _ => "host_error",
+        };
+        return Err(output::error(
+            code,
+            format!("Host returned {status}: {}", detail.trim()),
+        ));
     }
     Ok(response)
 }
@@ -206,7 +257,7 @@ impl ActiveSession {
         Ok(())
     }
 
-    pub async fn logs(&self, name: &str, follow: bool, source: &str) -> Result<()> {
+    pub async fn logs(&self, name: &str, follow: bool, source: &str) -> Result<Response> {
         let response = self
             .client
             .get(host_url(self.descriptor.address, &["logs", name])?)
@@ -218,16 +269,87 @@ impl ActiveSession {
             .send()
             .await
             .context("could not open Host logs")?;
-        let mut response = checked(response).await?;
-        let mut output = tokio::io::stdout();
-        while let Some(bytes) = response.chunk().await? {
-            match output.write_all(&bytes).await {
-                Err(err) if err.kind() == ErrorKind::BrokenPipe => return Ok(()),
-                result => result?,
+        checked(response).await
+    }
+
+    pub fn summary(&self) -> serde_json::Value {
+        let d = &self.descriptor;
+        json!({"run_id":d.run_id, "pid":d.pid, "workspace":d.workspace,
+            "ready":self.ready, "runtime":self.runtime, "resource_count":self.resources.len()})
+    }
+
+    pub async fn shutdown(&self) -> Result<()> {
+        let file = sessions_dir()?.join(format!("{}.json", self.descriptor.run_id));
+        timeout(Duration::from_secs(60), async {
+            self.post(&["stop"], None).await?;
+            // The Host unpublishes only after shutdown hooks and runtime cleanup.
+            while file.try_exists()? {
+                sleep(Duration::from_millis(100)).await;
             }
-            output.flush().await?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| output::error("timeout", "Host shutdown not confirmed within 60 seconds"))?
+    }
+
+    pub async fn wait(&self, name: &str, until: Condition, seconds: u64, json: bool) -> Result<()> {
+        let wait = async {
+            let mut rows = self.resources.clone();
+            loop {
+                let row = rows.iter().find(|r| r.name == name).ok_or_else(|| {
+                    output::error("not_found", format!("unknown resource '{name}'"))
+                })?;
+                if until.matches(row) {
+                    if json {
+                        output::emit(
+                            json!({"ok":true,"command":"wait","run_id":self.descriptor.run_id,
+                            "resource":name,"status":row}),
+                        )?;
+                    } else {
+                        println!("{}", resource_table(std::slice::from_ref(row)));
+                    }
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(250)).await;
+                let response = self
+                    .client
+                    .get(host_url(self.descriptor.address, &["resources"])?)
+                    .bearer_auth(&self.descriptor.token)
+                    .timeout(Duration::from_secs(4))
+                    .send()
+                    .await?;
+                rows = checked(response).await?.json().await?;
+            }
+        };
+        timeout(Duration::from_secs(seconds), wait)
+            .await
+            .map_err(|_| {
+                output::error(
+                    "timeout",
+                    format!("timed out after {seconds}s waiting for '{name}' to become {until:?}"),
+                )
+            })?
+    }
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub enum Condition {
+    Ready,
+    Running,
+    Healthy,
+    Stopped,
+}
+
+impl Condition {
+    fn matches(self, row: &ResourceStatus) -> bool {
+        let running = row.state.eq_ignore_ascii_case("running");
+        let healthy = row.health == Some(tanzanite::HealthStatus::Healthy);
+        match self {
+            Self::Ready => running && (row.health.is_none() || healthy),
+            Self::Running => running,
+            Self::Healthy => running && healthy,
+            Self::Stopped => row.state.eq_ignore_ascii_case("stopped"),
         }
-        Ok(())
     }
 }
 

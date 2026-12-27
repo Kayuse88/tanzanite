@@ -7,7 +7,10 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
+use serde_json::json;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table, Value};
+
+use crate::output::emit;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const INTEGRATIONS: &[&str] = &[
@@ -130,7 +133,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
     Ok(doc.to_string())
 }
 
-pub fn create(root: &Path, new: bool, opts: Options) -> Result<()> {
+pub fn create(root: &Path, new: bool, opts: Options, json: bool) -> Result<()> {
     if root.try_exists()? {
         ensure!(root.is_dir(), "{} is not a directory", root.display());
         ensure!(
@@ -146,10 +149,11 @@ pub fn create(root: &Path, new: bool, opts: Options) -> Result<()> {
         && fs::read_to_string(&package)?
             .parse::<DocumentMut>()?
             .contains_key("package");
+    let template = opts.template.unwrap_or(Template::Http);
     let (main, feature, web) = if existing {
         (include_str!("templates/existing.rs.txt"), "rust", false)
     } else {
-        match opts.template.unwrap_or(Template::Http) {
+        match template {
             Template::Http => (include_str!("templates/http.rs.txt"), "rust", true),
             Template::Redis => (include_str!("templates/redis.rs.txt"), "redis", false),
             Template::Minimal => (include_str!("templates/minimal.rs.txt"), "host", false),
@@ -189,15 +193,31 @@ pub fn create(root: &Path, new: bool, opts: Options) -> Result<()> {
         fs::create_dir_all(path.parent().unwrap())?;
         fs::File::create_new(&path)?.write_all(contents.as_bytes())?;
     }
-    println!(
-        "Created {}. Run tanzanite run from {}",
-        root.join("host").display(),
-        root.display()
-    );
+    if json {
+        let path = std::path::absolute(root)?;
+        let choice = template.to_possible_value().unwrap();
+        emit(json!({
+            "ok": true, "command": if new { "new" } else { "init" },
+            "path": path.to_string_lossy(),
+            "manifest": path.join("host/Cargo.toml").to_string_lossy(),
+            "template": if existing { "existing" } else { choice.get_name() }, "changed": true,
+        }))?;
+    } else {
+        println!(
+            "Created {}. Run tanzanite run from {}",
+            root.join("host").display(),
+            root.display()
+        );
+    }
     Ok(())
 }
 
-pub async fn add(explicit: Option<&Path>, integration: &str, sdk: Option<&Path>) -> Result<()> {
+pub async fn add(
+    explicit: Option<&Path>,
+    integration: &str,
+    sdk: Option<&Path>,
+    json: bool,
+) -> Result<()> {
     let id = integration
         .strip_prefix("tanzanite-")
         .unwrap_or(integration);
@@ -266,15 +286,23 @@ pub async fn add(explicit: Option<&Path>, integration: &str, sdk: Option<&Path>)
         deps.get_mut(&name)
             .context("missing tanzanite dependency")?
     };
-    if !enable_feature(dep, id)? {
-        println!("{id} is already enabled in {}", path.display());
-        return Ok(());
+    let changed = enable_feature(dep, id)?;
+    if changed {
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        tmp.as_file()
+            .set_permissions(fs::metadata(&path)?.permissions())?;
+        tmp.write_all(doc.to_string().as_bytes())?;
+        tmp.persist(&path)?;
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    tmp.as_file()
-        .set_permissions(fs::metadata(&path)?.permissions())?;
-    tmp.write_all(doc.to_string().as_bytes())?;
-    tmp.persist(&path)?;
-    println!("Added {id} to {}", path.display());
+    if json {
+        emit(json!({
+            "ok": true, "command": "add", "manifest": path.to_string_lossy(),
+            "integration": id, "dependency": name, "section": section, "changed": changed,
+        }))?;
+    } else if changed {
+        println!("Added {id} to {}", path.display());
+    } else {
+        println!("{id} is already enabled in {}", path.display());
+    }
     Ok(())
 }

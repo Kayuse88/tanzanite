@@ -4,6 +4,7 @@ mod debug;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::{
@@ -30,6 +31,8 @@ pub(crate) use actions::{Action, Controls};
 #[derive(Clone)]
 pub(crate) struct Api {
     pub run_id: uuid::Uuid,
+    pub runtime: crate::Runtime,
+    pub startup_complete: Arc<AtomicBool>,
     pub debug_languages: Arc<BTreeMap<String, &'static str>>,
     pub ca: Option<Arc<[u8]>>,
     pub collector: Option<std::net::SocketAddr>,
@@ -159,10 +162,15 @@ impl ResourceView {
     }
 }
 
-async fn resources(
-    State(api): State<Api>,
-) -> Result<Json<Vec<ResourceView>>, (StatusCode, String)> {
-    api.snapshot().map(Json)
+async fn resources(State(api): State<Api>) -> Result<impl IntoResponse, (StatusCode, String)> {
+    // Preserve the resource array for older clients. Read readiness before
+    // taking the snapshot so a ready response includes registered controls.
+    let ready = api.startup_complete.load(Ordering::Acquire) && !api.stop.is_cancelled();
+    let headers = [
+        ("x-tanzanite-ready", ready.to_string()),
+        ("x-tanzanite-runtime", api.runtime.to_string()),
+    ];
+    Ok((headers, Json(api.snapshot()?)))
 }
 
 async fn input(

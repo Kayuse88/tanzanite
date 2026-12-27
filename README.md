@@ -104,6 +104,17 @@ The Host keeps the published endpoint addresses and leaves other resources runni
 
 Starting or restarting a container may recreate it. Use a [named volume or bind mount](#container-storage-and-lifetime) for files that must survive replacement.
 
+## Use with coding agents
+
+Install the bundled [Tanzanite skill](docs/agents.md) for Codex with `tanzanite skill install` or for Claude Code with `tanzanite skill install --agent claude`. Add `--global` for a user installation. Preview it with `tanzanite skill show`.
+
+```sh
+tanzanite sessions --json
+tanzanite run --detach --runtime rust --no-dashboard --json
+```
+
+Use the returned run ID with `tanzanite wait web --run <id> --json`, `tanzanite logs web --tail 20 --run <id> --json` and `tanzanite shutdown --run <id> --json`. See the [JSON command reference](docs/agents.md#read-results) for streaming output and failure handling.
+
 ## Debug in Zed or VS Code
 
 The [editor extensions](editors/README.md) launch the Rust Host with Cargo and LLDB and attach to running native services by name. They use the Host's authenticated debug API directly, so you can start the Host with `cargo run` and debug without installing the Tanzanite CLI.

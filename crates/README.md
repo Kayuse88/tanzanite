@@ -15,6 +15,8 @@ The default Microsoft runtime uses DCP **0.27.3**. To use an installed copy, set
 
 To debug a Rust Host or a native service, see [Debug in Zed or VS Code](https://github.com/Kayuse88/tanzanite/blob/main/docs/debugging.md). The editor extensions start a Host with Cargo and LLDB and resolve named resources through the Host API without installing the CLI.
 
+For coding agents, use `tanzanite skill install` to install the bundled Codex skill or add `--agent claude` for Claude Code. The [agent guide](https://github.com/Kayuse88/tanzanite/blob/main/docs/agents.md) covers JSON output, session discovery and detached runs.
+
 ## Run your first Host
 
 With stable Rust installed, create a new project.

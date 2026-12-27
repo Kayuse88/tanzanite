@@ -1,14 +1,17 @@
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{ExitStatus, Stdio},
     time::Duration,
 };
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, ValueEnum};
+use serde_json::json;
 use tanzanite::Runtime;
 use tokio::{process::Command, time::timeout};
+
+use crate::output::emit;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
@@ -28,12 +31,49 @@ pub struct PublishOptions {
     bin: Option<String>,
 }
 
-pub async fn publish(manifest: Option<&Path>, options: PublishOptions, mode: &str) -> Result<i32> {
+// The publisher can run arbitrary Host code and Docker can print expanded
+// environment values. Only report the operation and status in JSON mode.
+fn compose_process(program: impl AsRef<OsStr>, json: bool) -> Command {
+    let mut child = Command::new(program);
+    child.stdin(Stdio::null()).kill_on_drop(true);
+    if json {
+        child.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+    child
+}
+
+fn compose_result(mode: &str, manifest: &Path, status: ExitStatus, json: bool) -> Result<i32> {
+    let code = crate::exit_code(status);
+    if json {
+        let mut result = json!({
+            "ok": status.success(), "command": if mode == "validate" { "deploy" } else { mode },
+            "format": "compose", "mode": mode, "manifest": manifest.to_string_lossy(),
+            "exit_code": code,
+        });
+        if !status.success() {
+            result["error"] = json!({
+                "code": "compose_failed",
+                "message": format!("Compose {mode} failed with exit code {code}"),
+            });
+        }
+        emit(result)?;
+    } else if status.success() && mode != "down" {
+        println!("{}", manifest.display());
+    }
+    Ok(code)
+}
+
+pub async fn publish(
+    manifest: Option<&Path>,
+    options: PublishOptions,
+    mode: &str,
+    json: bool,
+) -> Result<i32> {
     let output = std::path::absolute(&options.output)?;
     let host = crate::project::build(manifest, options.bin.as_deref()).await?;
     let receipt = tempfile::tempdir()?;
     let marker = receipt.path().join("published");
-    let status = Command::new(&host.executable)
+    let status = compose_process(&host.executable, json)
         .current_dir(&host.directory)
         .env("TANZANITE_HOST_DIR", &host.directory)
         .env("TANZANITE_WORKSPACE", &host.workspace)
@@ -42,20 +82,17 @@ pub async fn publish(manifest: Option<&Path>, options: PublishOptions, mode: &st
         .env("TANZANITE_PUBLISH_RECEIPT", &marker)
         .env("TANZANITE_DASHBOARD", "0")
         .env("TANZANITE_CLI_PARENT", "1")
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
         .status()
         .await
         .context("could not run Host publisher")?;
-    if !status.success() {
-        return Ok(crate::exit_code(status));
+    let file = output.join("compose.yaml");
+    if status.success() {
+        ensure!(
+            marker.is_file() && file.is_file(),
+            "the selected Host did not publish, use tanzanite 0.5 or newer and call run()"
+        );
     }
-    ensure!(
-        marker.is_file() && output.join("compose.yaml").is_file(),
-        "the selected Host did not publish, use tanzanite 0.5 or newer and call run()"
-    );
-    println!("{}", output.join("compose.yaml").display());
-    Ok(0)
+    compose_result(mode, &file, status, json)
 }
 
 fn generated(path: &Path) -> Result<String> {
@@ -89,25 +126,23 @@ fn placeholders(template: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub async fn down(output: &Path) -> Result<i32> {
+pub async fn down(output: &Path, json: bool) -> Result<i32> {
     let dir = output
         .canonicalize()
         .with_context(|| format!("locate Compose project {}", output.display()))?;
     let manifest = dir.join("compose.yaml");
     generated(&manifest)?;
     let template = generated(&dir.join(".env.example"))?;
-    let status = Command::new("docker")
+    let status = compose_process("docker", json)
         .current_dir(&dir)
         .args(["compose", "-f"])
         .arg(&manifest)
         .args(["--profile", "manual", "down"])
         .envs(placeholders(&template).map(|key| (key, "unused")))
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
         .status()
         .await
         .context("start Docker Compose")?;
-    Ok(crate::exit_code(status))
+    compose_result("down", &manifest, status, json)
 }
 
 async fn check(tool: impl AsRef<OsStr>, args: &[&str]) -> Option<String> {
@@ -164,13 +199,15 @@ async fn runtime_status(runtime: Runtime) -> Result<String> {
     Ok("Microsoft DCP resolved on first run".into())
 }
 
-pub async fn doctor(runtime: Runtime) -> Result<i32> {
-    println!(
-        "Tanzanite {} ({} {})",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
+pub async fn doctor(runtime: Runtime, json: bool) -> Result<i32> {
+    if !json {
+        println!(
+            "Tanzanite {} ({} {})",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+    }
     let (rust, cargo, runtime_status, docker, compose, podman) = tokio::join!(
         check("rustc", &["--version"]),
         check(
@@ -182,16 +219,36 @@ pub async fn doctor(runtime: Runtime) -> Result<i32> {
         check("docker", &["compose", "version", "--short"]),
         check("podman", &["info", "--format", "{{.Version.Version}}"])
     );
-    let ok = rust.is_some() && cargo.is_some() && runtime_status.is_ok();
+    let runtime_ok = runtime_status.is_ok();
+    let detail = runtime_status.unwrap_or_else(|error| format!("{error:#}"));
+    let ok = rust.is_some() && cargo.is_some() && runtime_ok;
+    let code = i32::from(!ok);
+    if json {
+        let mut report = json!({
+            "ok": ok, "command": "doctor", "exit_code": code,
+            "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "runtime": { "name": runtime.to_string(), "ok": runtime_ok, "detail": detail },
+            "tools": {
+                "rustc": rust, "cargo": cargo, "docker": docker,
+                "compose": compose, "podman": podman,
+            },
+        });
+        if !ok {
+            report["error"] = json!({
+                "code": "doctor_failed",
+                "message": "One or more required toolchain or runtime checks failed",
+            });
+        }
+        emit(report)?;
+        return Ok(code);
+    }
     println!(
         "Rust     {}",
         rust.as_deref().unwrap_or("missing, install stable Rust")
     );
     println!("Cargo    {}", cargo.as_deref().unwrap_or("missing"));
-    println!(
-        "Runtime  {}",
-        runtime_status.unwrap_or_else(|error| format!("{error:#}"))
-    );
+    println!("Runtime  {detail}");
     println!(
         "Docker   {}",
         docker.as_deref().unwrap_or("not running or unavailable")
@@ -209,7 +266,7 @@ pub async fn doctor(runtime: Runtime) -> Result<i32> {
     if docker.is_none() && podman.is_none() {
         println!("Container resources require a running engine.");
     }
-    Ok(i32::from(!ok))
+    Ok(code)
 }
 
 #[cfg(test)]

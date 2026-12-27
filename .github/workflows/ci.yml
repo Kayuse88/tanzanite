@@ -48,7 +48,7 @@ jobs:
         run: |
           cargo test --workspace --all-features --locked \
             --test environment --test startup_tasks --test discovery --test health_dependencies \
-            --test session -- --ignored --skip http_worker --skip tls_worker --test-threads=1
+            --test session --test agent -- --ignored --skip http_worker --skip tls_worker --test-threads=1
 
   editors:
     name: VS Code and Zed debuggers
