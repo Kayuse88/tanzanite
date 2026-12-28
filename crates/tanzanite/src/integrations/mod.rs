@@ -2,6 +2,8 @@
 mod bun;
 #[cfg(feature = "javascript")]
 mod javascript;
+#[cfg(feature = "kafka")]
+mod kafka;
 #[cfg(feature = "mysql")]
 mod mysql;
 #[cfg(feature = "pnpm")]
@@ -10,6 +12,8 @@ mod pnpm;
 mod postgres;
 #[cfg(feature = "python")]
 mod python;
+#[cfg(feature = "rabbitmq")]
+mod rabbitmq;
 #[cfg(feature = "redis")]
 mod redis;
 #[cfg(feature = "rust")]
@@ -21,6 +25,8 @@ mod yarn;
 
 #[cfg(feature = "bun")]
 pub use bun::BunWorkspace;
+#[cfg(feature = "kafka")]
+pub use kafka::Kafka;
 #[cfg(feature = "mysql")]
 pub use mysql::MySql;
 #[cfg(feature = "pnpm")]
@@ -29,6 +35,8 @@ pub use pnpm::PnpmWorkspace;
 pub use postgres::Postgres;
 #[cfg(feature = "python")]
 pub use python::PythonProject;
+#[cfg(feature = "rabbitmq")]
+pub use rabbitmq::RabbitMq;
 #[cfg(feature = "redis")]
 pub use redis::Redis;
 #[cfg(feature = "rust")]

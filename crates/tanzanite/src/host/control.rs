@@ -158,6 +158,7 @@ impl ResourceView {
                         .flat_map(EnvValue::endpoints)
                         .map(|e| e.resource.as_str()),
                 )
+                .filter(|name| *name != spec.name)
                 .map(str::to_owned)
                 .collect(),
         })
@@ -368,10 +369,12 @@ mod tests {
     #[test]
     fn discovery_exposes_provider_names_and_schemes_without_connection_strings() {
         let app = Host::new();
-        app.add_process("orders", "server")
+        let orders = app
+            .add_process("orders", "server")
             .endpoint("admin", 8080)
             .endpoint_scheme("admin", "http")
             .connection_string("private-value");
+        orders.env("ADVERTISED_URL", orders.get_endpoint("admin").url());
         app.add_process("api", "api").reference_as("orders", "db");
         let app = app.build().unwrap();
         let observed = Observation::default();
@@ -380,6 +383,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(view(0)["endpoint_schemes"], json!({"admin": "http"}));
+        assert_eq!(view(0)["dependencies"], json!([]));
         assert_eq!(view(1)["dependencies"], json!(["orders"]));
         for resource in [view(0), view(1)] {
             assert!(!resource.to_string().contains("private-value"));

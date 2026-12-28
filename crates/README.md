@@ -158,6 +158,8 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | `redis` | `add_redis` with authentication and readiness |
 | `postgres` | `add_postgres` with PostgreSQL logical databases |
 | `mysql` | `add_mysql` with MySQL logical databases |
+| `rabbitmq` | `add_rabbitmq` with an authenticated AMQP URI and optional management endpoint |
+| `kafka` | `add_kafka` with a single KRaft broker and separate host and container listeners |
 | `cargo` | Cargo project build helpers used by `rust` |
 | `secrets` | Local secret storage for the standalone CLI. Hosts already support local secrets through `host`. |
 | `http` | Rust HTTP client for service discovery |

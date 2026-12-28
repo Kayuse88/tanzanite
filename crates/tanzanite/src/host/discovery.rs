@@ -93,17 +93,24 @@ impl Discovery {
     ) -> Result<Vec<(String, String)>> {
         let mut env = Vec::with_capacity(spec.env.len());
         for (key, value) in &spec.env {
-            let resolved = match &spec.kind {
-                ResourceKindSpec::Process { .. } => loop {
-                    if let Some(value) = local_value(value, model, observed, parameters)? {
-                        break value;
+            let resolved = loop {
+                let resolved = match &spec.kind {
+                    ResourceKindSpec::Process { .. } => {
+                        local_value(value, model, observed, parameters)?
                     }
-                    observed.change_or_tick().await;
-                },
-                ResourceKindSpec::Container { .. } => expand(value, parameters, |ep, part| {
-                    self.container_endpoint(model, ep, part).map(Some)
-                })?
-                .context("missing container endpoint")?,
+                    ResourceKindSpec::Container { .. } => expand(value, parameters, |ep, part| {
+                        if matches!(part, EnvValue::PublishedAddress(_)) {
+                            return Ok(observed
+                                .front(&service_name(&ep.resource, &ep.endpoint))?
+                                .map(|address| address.to_string()));
+                        }
+                        self.container_endpoint(model, ep, part).map(Some)
+                    })?,
+                };
+                if let Some(value) = resolved {
+                    break value;
+                }
+                observed.change_or_tick().await;
             };
             env.push((key.clone(), resolved));
         }
@@ -146,7 +153,10 @@ impl Discovery {
                 let EndpointTarget::Fixed(port) = endpoint.target else {
                     anyhow::bail!("container endpoint '{service}' has no target port");
                 };
-                (network::alias(&target.name), port)
+                (
+                    network::alias(&target.name),
+                    endpoint.internal_port.unwrap_or(port),
+                )
             }
             ResourceKindSpec::Process { .. } => {
                 let port = self

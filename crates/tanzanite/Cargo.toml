@@ -33,6 +33,8 @@ turbo = ["host"]
 redis = ["host"]
 postgres = ["host"]
 mysql = ["host"]
+rabbitmq = ["host"]
+kafka = ["host"]
 
 [dependencies]
 anyhow = "1"
@@ -111,3 +113,11 @@ required-features = ["testing"]
 [[test]]
 name = "startup_tasks"
 required-features = ["host"]
+
+[[test]]
+name = "rabbitmq"
+required-features = ["testing", "rabbitmq"]
+
+[[test]]
+name = "kafka"
+required-features = ["testing", "kafka"]

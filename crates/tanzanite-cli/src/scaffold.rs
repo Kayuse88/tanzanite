@@ -24,6 +24,8 @@ const INTEGRATIONS: &[&str] = &[
     "redis",
     "postgres",
     "mysql",
+    "rabbitmq",
+    "kafka",
     "testing",
 ];
 

@@ -313,3 +313,92 @@ fn exact_bindings_and_dotnet_keys_use_the_same_compose_addresses() -> Result<()>
     assert!(backend.get("DATABASE_URL").is_none());
     Ok(())
 }
+
+#[cfg(feature = "rabbitmq")]
+#[test]
+fn compose_keeps_amqp_credentials_symbolic_and_waits_for_management() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let secret = host.add_secret("queue-password").default("never-in-yaml");
+    let queue = host
+        .add_rabbitmq_password("queue", secret)
+        .management_plugin()
+        .data_volume();
+    host.add_container("worker", "example/worker")
+        .reference_as(queue, "orders")
+        .reference(queue.get_endpoint("management"))
+        .wait(queue);
+    let text = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    assert!(!text.contains("never-in-yaml"));
+    let doc: Value = serde_yaml::from_str(&text)?;
+    let service = &doc["services"]["queue"];
+    assert!(service["environment"]["RABBITMQ_DEFAULT_PASS"]
+        .as_str()
+        .unwrap()
+        .contains("TANZANITE_PARAMETER_QUEUE_PASSWORD:"));
+    assert_eq!(service["volumes"][0]["target"], "/var/lib/rabbitmq");
+    let check = service["healthcheck"]["test"][1].as_str().unwrap();
+    assert!(check.contains("check_port_listener 5672"));
+    assert!(check.contains("check_port_listener 15672"));
+    let worker = &doc["services"]["worker"];
+    let env = &worker["environment"];
+    assert_eq!(env["ORDERS_RABBITMQ_URL"], env["RABBITMQ_URL"]);
+    let uri = env["RABBITMQ_URL"].as_str().unwrap();
+    assert!(uri.starts_with("amqp://tanzanite:"));
+    assert!(uri.contains("TANZANITE_PARAMETER_QUEUE_PASSWORD_URLENCODED"));
+    assert!(uri.ends_with("@queue:5672/%2F"));
+    assert_eq!(env["QUEUE_MANAGEMENT_URL"], "http://queue:15672");
+    assert_eq!(
+        worker["depends_on"]["queue"]["condition"],
+        "service_healthy"
+    );
+    Ok(())
+}
+
+#[cfg(feature = "kafka")]
+#[test]
+fn compose_advertises_distinct_loopback_ports_and_internal_bootstrap_addresses() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let events = host.add_kafka("events").data_volume();
+    host.add_kafka("audit");
+    host.add_container("worker", "example/worker")
+        .reference(events)
+        .env("BROKER_PORT", events.get_endpoint("kafka").port())
+        .wait(events);
+    let text = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let doc: Value = serde_yaml::from_str(&text)?;
+    let services = &doc["services"];
+    for (name, binding) in [
+        ("events", "${TANZANITE_PORT_EVENTS_KAFKA:-9092}"),
+        ("audit", "${TANZANITE_PORT_AUDIT_KAFKA:-9093}"),
+    ] {
+        let service = &services[name];
+        assert_eq!(service["ports"].as_array().unwrap().len(), 1);
+        assert_eq!(service["ports"][0]["target"], 9092);
+        assert_eq!(service["ports"][0]["host_ip"], "127.0.0.1");
+        assert_eq!(service["ports"][0]["published"], binding);
+        assert_eq!(
+            service["environment"]["KAFKA_ADVERTISED_LISTENERS"],
+            format!("INTERNAL://{name}:19092,HOST://127.0.0.1:{binding}")
+        );
+        assert!(service["healthcheck"]["test"][1]
+            .as_str()
+            .unwrap()
+            .contains("kafka-broker-api-versions"));
+    }
+    assert_eq!(
+        services["events"]["volumes"][0]["target"],
+        "/var/lib/kafka/data"
+    );
+    let worker = &services["worker"];
+    let env = &worker["environment"];
+    assert_eq!(env["KAFKA_BOOTSTRAP_SERVERS"], "events:19092");
+    assert_eq!(env["EVENTS_KAFKA_BOOTSTRAP_SERVERS"], "events:19092");
+    assert_eq!(env["BROKER_PORT"], "19092");
+    assert_eq!(
+        worker["depends_on"]["events"]["condition"],
+        "service_healthy"
+    );
+    Ok(())
+}

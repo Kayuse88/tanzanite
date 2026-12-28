@@ -77,6 +77,37 @@ let pg = host.add_postgres_password("pg", password).data_volume();
 
 These images and admin credentials are for local development. For production or a shared database, provision least-privilege credentials separately and use `add_connection_string`.
 
+## Connect to message brokers
+
+Run `tanzanite add rabbitmq` or `tanzanite add kafka` in your project to enable each broker independently. To run both, enable both Cargo features on the Host and add the resources before `host.build()?`.
+
+```rust
+let queue = host.add_rabbitmq("queue").management_plugin().data_volume();
+let events = host.add_kafka("events").data_volume();
+
+host.add_process("worker", "./worker")
+    .reference(queue).wait(queue)
+    .reference(events).wait(events);
+```
+
+The worker can use its own AMQP and Kafka libraries. The Host checks the AMQP handshake and Kafka broker metadata before launching the worker. Use `.reference()` alone if the worker handles retries.
+
+### RabbitMQ
+
+`add_rabbitmq("queue")` uses `rabbitmq:4-management` and the `amqp` endpoint on port 5672. The worker gets an AMQP URI in `RABBITMQ_URL` and `QUEUE_RABBITMQ_URL`. It includes user `tanzanite`, an escaped password and the [encoded default virtual host](https://www.rabbitmq.com/docs/uri-spec) `/%2F`.
+
+- Use `.management_plugin()` to publish the management UI and HTTP API on the `management` endpoint (target port 15672). The management plugin runs inside the image even when the Host does not publish that port.
+- To sign in with a known password, run `tanzanite secret set queue-password` **before the first start** or set `TANZANITE_PARAMETER_QUEUE_PASSWORD`. Alternatively, pass a declared secret to `host.add_rabbitmq_password("queue", secret)`.
+- By default the Host generates the password and reuses it with persistent data. The volume stores `/var/lib/rabbitmq`. Changing an input later does not update credentials in an initialized RabbitMQ volume.
+
+### Kafka
+
+`add_kafka("events")` runs `apache/kafka:4.2.0` as a single KRaft broker and controller for local development. It uses plaintext listeners without authentication. Pass `KAFKA_BOOTSTRAP_SERVERS` or `EVENTS_KAFKA_BOOTSTRAP_SERVERS` directly to your client as `host:port`. For a custom key, use `.env("BOOTSTRAP_SERVERS", events)`.
+
+The broker uses [separate listeners](https://github.com/apache/kafka/blob/trunk/docker/examples/docker-compose-files/single-node/plaintext/docker-compose.yml) so clients can reconnect to the address in Kafka metadata. Processes use the Host's allocated loopback port for the `kafka` endpoint (target port 9092). Containers use `events.dev.internal:19092` during a Host run and `events:19092` in [Compose](compose.md). Only the host listener is published.
+
+Use `.data_volume()` to keep `/var/lib/kafka/data` across runs. Each Host session allocates a new advertised port, so the builder rejects `ContainerLifetime::Persistent` and multiple replicas for this broker.
+
 ## Environment variables by consumer
 
 The Host resolves references for each process or container. Clients read environment variables with their usual language APIs. They can keep using their own database drivers and HTTP libraries. Enable the `python`, `redis` and `postgres` features on the Host for this example.
@@ -103,14 +134,16 @@ host.add_process("backend", "dotnet").arg("Backend.dll")
 | `.reference(catalog)` | `CATALOG_URL`, `CATALOG_HTTP_URL` | `services__catalog__http__0` |
 | `.reference(cache)` | `CACHE_REDIS_URL`, `REDIS_URL` | `ConnectionStrings__cache` |
 | `.reference(orders)` | `ORDERS_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__orders` |
+| `.reference(queue)` | `QUEUE_RABBITMQ_URL`, `RABBITMQ_URL` | `ConnectionStrings__queue` |
+| `.reference(events)` | `EVENTS_KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_BOOTSTRAP_SERVERS` | `ConnectionStrings__events` |
 | `.reference_as(orders, "order-store")` | `ORDER_STORE_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__order-store` |
 
-The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `process.env.DATABASE_URL` and a Rust service uses `std::env::var("DATABASE_URL")?`. A .NET app can look up `configuration.GetConnectionString("orders")`. The connection value is the URI exported by the provider. Use a compatible driver or supply a custom connection string.
+The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `process.env.DATABASE_URL` and a Rust service uses `std::env::var("DATABASE_URL")?`. A .NET app can look up `configuration.GetConnectionString("orders")`. The provider exports a URI or, for Kafka, a bootstrap address. Use a compatible driver or supply a custom connection string.
 
 - **Style selection.** Rust, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
 - **Names and aliases.** An alias applies to one consumer. Use ASCII letters and digits with optional single `-` or `_` separators. Portable names convert letters to uppercase, replace hyphens with underscores and prefix a leading digit with `_`. Use distinct aliases if two names would generate the same key. Custom and external connection strings use `<NAME>_URL` in portable mode. On a custom provider, pair `.connection_string(...)` with `.connection_kind(tanzanite::ConnectionKind::Database)` or `.connection_kind(tanzanite::ConnectionKind::Redis)` to opt into the built-in naming conventions.
 - **Endpoints.** A portable reference to a service exposes one `<NAME>_<ENDPOINT>_URL` per selected endpoint. The short `<NAME>_URL` selects the only endpoint or prefers the endpoint named `https`, then `http`. With several other names the Host omits the short key. An exported connection string takes precedence for references to the whole service. To import a specific endpoint, use `.reference(catalog.get_endpoint("http"))`.
-- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
+- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple brokers of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
 - **Exact keys.** Use `.env("APP_REDIS", cache)`, `.env("ORDERS_DSN", orders)` or `.env("BACKEND", catalog)` to match an existing app. Explicit keys take precedence over generated keys. You can omit `.reference()` if the application only needs the explicit values.
 - **Startup.** Use `.wait()` separately to delay startup until a dependency is ready. [Compose](compose.md) uses the same variable names and resolves addresses on its own network.
 

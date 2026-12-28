@@ -16,6 +16,8 @@ pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result
     let mut doc =
         json!({"name":format!("tanzanite-{}",crate::session::host_id(host)), "services":{}});
     let mut ports = BTreeMap::new();
+    let mut advertised = BTreeMap::new();
+    let mut assigned = BTreeSet::new();
     let mut checks = BTreeMap::new();
     for spec in &model.resources {
         let reserved = spec
@@ -34,7 +36,22 @@ pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result
                     dynamic.next().context("no free Compose target port")?
                 }
             };
-            ports.insert((spec.name.as_str(), ep.name.as_str()), (port, ep));
+            let key = (spec.name.as_str(), ep.name.as_str());
+            // Docker assigns ephemeral ports after the environment has been
+            // fixed. A broker needs the same host port in its metadata and
+            // binding, so give each listener an overridable default.
+            if ep.internal_port.is_some() {
+                let default = (port..=u16::MAX)
+                    .find(|p| assigned.insert(*p))
+                    .context("no free advertised Compose port")?;
+                let variable = format!(
+                    "TANZANITE_PORT_{}_{}",
+                    crate::reference::env_segment(&spec.name),
+                    crate::reference::env_segment(&ep.name)
+                );
+                advertised.insert(key, format!("${{{variable}:-{default}}}"));
+            }
+            ports.insert(key, (port, ep));
         }
     }
     let ctx = ContextData {
@@ -42,6 +59,7 @@ pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result
         host,
         inputs,
         ports,
+        advertised,
     };
     for spec in &model.resources {
         if let Some(probe) = ctx.health_check(spec)? {
@@ -100,6 +118,7 @@ struct ContextData<'a> {
     host: &'a Path,
     inputs: &'a Inputs,
     ports: BTreeMap<(&'a str, &'a str), (u16, &'a EndpointSpec)>,
+    advertised: BTreeMap<(&'a str, &'a str), String>,
 }
 
 impl ContextData<'_> {
@@ -185,21 +204,22 @@ impl ContextData<'_> {
         for (name, value) in env {
             svc["environment"][name] = json!(self.resolve(&value)?);
         }
-        let mut published = BTreeSet::new();
+        let mut published = BTreeMap::new();
         for ep in &spec.endpoints {
-            let port = self.ports[&(spec.name.as_str(), ep.name.as_str())].0;
+            let key = (spec.name.as_str(), ep.name.as_str());
+            let port = self.ports[&key].0;
             if let EndpointTarget::Dynamic { port_env } = &ep.target {
                 svc["environment"][port_env] = json!(port.to_string());
             }
-            published.insert(port);
+            let binding = published
+                .entry(port)
+                .or_insert_with(|| json!({"host_ip":"127.0.0.1","target":port,"protocol":"tcp"}));
+            if let Some(value) = self.advertised.get(&key) {
+                binding["published"] = json!(value);
+            }
         }
         if !published.is_empty() {
-            svc["ports"] = Value::Array(
-                published
-                    .into_iter()
-                    .map(|target| json!({"host_ip":"127.0.0.1","target":target,"protocol":"tcp"}))
-                    .collect(),
-            );
+            svc["ports"] = Value::Array(published.into_values().collect());
         }
         if spec.lifecycle == ResourceLifecycle::StartupTask {
             svc["restart"] = json!("no");
@@ -225,10 +245,18 @@ impl ContextData<'_> {
                             .reference(param, matches!(part, EnvValue::UrlParameter(_))),
                     );
                 }
+                EnvValue::PublishedAddress(ep) => {
+                    let port = self
+                        .advertised
+                        .get(&(ep.resource.as_str(), ep.endpoint.as_str()))
+                        .context("missing advertised Compose listener")?;
+                    result.push_str(&format!("127.0.0.1:{port}"));
+                }
                 _ => {
                     let ep = part.endpoint().context("unexpected expression part")?;
                     let (port, endpoint) =
                         self.ports[&(ep.resource.as_str(), ep.endpoint.as_str())];
+                    let port = endpoint.internal_port.unwrap_or(port);
                     let host = &ep.resource;
                     match part {
                         EnvValue::Url(_) => {

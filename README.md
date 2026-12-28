@@ -238,6 +238,20 @@ host.build()?.run().await
 
 The API receives `CACHE_REDIS_URL` and `APPDB_DATABASE_URL`. Since it references one Redis server and one database, it also receives `REDIS_URL` and `DATABASE_URL`. The PostgreSQL and MySQL integrations create logical databases when their data directories are first initialized. All three integrations register protocol checks and generated secret inputs. See [Connect to data services](docs/services.md#connect-to-data-services) for password overrides, storage locations and MySQL.
 
+### Message brokers
+
+Enable `rabbitmq` and `kafka` independently with `tanzanite add rabbitmq` and `tanzanite add kafka`.
+
+```rust
+let queue = host.add_rabbitmq("queue").management_plugin();
+let events = host.add_kafka("events").data_volume();
+host.add_process("worker", "./worker")
+    .reference(queue).wait(queue)
+    .reference(events).wait(events);
+```
+
+The worker receives an authenticated AMQP URI in `RABBITMQ_URL` and a Kafka bootstrap address in `KAFKA_BOOTSTRAP_SERVERS`. See [Connect to message brokers](docs/services.md#connect-to-message-brokers) for management credentials, volumes and listener addresses.
+
 ### Container storage and lifetime
 
 This Host uses a named volume for Redis data and reads an existing `redis.conf` file from the Host package directory. It leaves Redis running when the Host exits.
@@ -703,13 +717,15 @@ cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard --test otel --test secret -- --ignored --test-threads=1
 ```
 
-The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17` or `mysql:8.4`). The separate HTTPS test uses `caddy:2-alpine`.
+The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17` or `mysql:8.4`). The broker tests use `rabbitmq:4-management` and `apache/kafka:4.2.0`. The separate HTTPS test uses `caddy:2-alpine`.
 
 ```sh
 cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
 cargo test --locked -p tanzanite --features testing,redis --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,postgres --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,mysql --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing,rabbitmq --test rabbitmq -- --ignored
+cargo test --locked -p tanzanite --features testing,kafka --test kafka -- --ignored
 cargo test --locked -p tanzanite --features testing --test containers -- --ignored non_root_https
 cargo test --locked -p tanzanite --all-features --lib all_grpc_services -- --ignored
 ```

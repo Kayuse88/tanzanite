@@ -350,6 +350,99 @@ fn multiple_databases_and_redis_aliases_use_unique_providers_for_short_keys() ->
 }
 
 #[test]
+fn broker_references_keep_symbolic_values_and_use_one_default_per_kind() -> Result<()> {
+    let host = ResourceBuilder::new();
+    let queue = host.add_container("queue", "rabbit").endpoint("amqp", 5672);
+    let amqp = crate::expr!("amqp://", queue.get_endpoint("amqp").address(), "/%2F");
+    queue
+        .connection_kind(ConnectionKind::RabbitMq)
+        .connection_string(amqp.clone());
+    let broker = host
+        .add_container("events", "kafka")
+        .endpoint("kafka", 9092);
+    let bootstrap = broker.get_endpoint("kafka").address();
+    broker
+        .connection_kind(ConnectionKind::Kafka)
+        .connection_string(bootstrap.clone());
+    host.add_process("client", "worker")
+        .reference_as(queue, "order-jobs")
+        .reference(broker)
+        .reference_as(broker, "audit")
+        .env("STREAM", broker);
+    host.add_process("net", "dotnet")
+        .reference(queue)
+        .reference_as(broker, "stream");
+    host.validate()?;
+    let model = host.model();
+    let vars = model.reference_env(&model.resources[2])?;
+    assert_eq!(vars["ORDER_JOBS_RABBITMQ_URL"], amqp.into());
+    assert_eq!(vars["RABBITMQ_URL"], vars["ORDER_JOBS_RABBITMQ_URL"]);
+    for key in [
+        "KAFKA_BOOTSTRAP_SERVERS",
+        "EVENTS_KAFKA_BOOTSTRAP_SERVERS",
+        "AUDIT_KAFKA_BOOTSTRAP_SERVERS",
+        "STREAM",
+    ] {
+        assert_eq!(vars[key], bootstrap);
+    }
+    assert_eq!(vars.len(), 6);
+    assert_eq!(
+        model.reference_env(&model.resources[3])?,
+        BTreeMap::from([
+            (
+                "ConnectionStrings__queue".into(),
+                vars["RABBITMQ_URL"].clone()
+            ),
+            ("ConnectionStrings__stream".into(), bootstrap),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn multiple_brokers_suppress_short_keys_and_respect_explicit_bindings() -> Result<()> {
+    for (kind, suffix) in [
+        (ConnectionKind::RabbitMq, "RABBITMQ_URL"),
+        (ConnectionKind::Kafka, "KAFKA_BOOTSTRAP_SERVERS"),
+    ] {
+        let host = ResourceBuilder::new();
+        let provider = |name: &str| {
+            host.add_container(name, "broker")
+                .connection_kind(kind)
+                .connection_string(name.to_owned())
+        };
+        let one = provider("one");
+        let two = provider("two");
+        let client = host
+            .add_container("client", "worker")
+            .reference(one)
+            .reference(two);
+        let model = host.model();
+        let vars = model.reference_env(&model.resources[2])?;
+        assert!(!vars.contains_key(suffix));
+        assert_eq!(vars[&format!("ONE_{suffix}")], "one".into());
+        assert_eq!(vars[&format!("TWO_{suffix}")], "two".into());
+        client
+            .env(suffix, two)
+            .env(format!("ONE_{suffix}"), "manual");
+        host.validate()?;
+        let model = host.model();
+        let vars = model.reference_env(&model.resources[2])?;
+        assert_eq!(vars[suffix], "two".into());
+        assert!(!vars.contains_key(&format!("ONE_{suffix}")));
+        host.add_process("listener", "worker")
+            .reference(one)
+            .http_endpoint(suffix);
+        assert!(host
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("already assigned"));
+    }
+    Ok(())
+}
+
+#[test]
 fn dotnet_is_detected_by_executable_and_can_be_overridden_per_consumer() -> Result<()> {
     let host = ResourceBuilder::new();
     let api = host.add_process("api", "api").http_endpoint(80);

@@ -462,6 +462,15 @@ impl<K> Resource<'_, K> {
     /// # Ok::<(), anyhow::Error>(())
     /// ```
     pub fn endpoint(self, name: impl Into<String>, target: impl Into<EndpointTarget>) -> Self {
+        self.register_endpoint(name, target, None)
+    }
+
+    pub(crate) fn register_endpoint(
+        self,
+        name: impl Into<String>,
+        target: impl Into<EndpointTarget>,
+        internal_port: Option<u16>,
+    ) -> Self {
         let name = name.into();
         let target = target.into();
         let mut draft = self.builder.draft();
@@ -471,6 +480,7 @@ impl<K> Resource<'_, K> {
             .push(EndpointSpec {
                 name,
                 target,
+                internal_port,
                 scheme,
             });
         self
@@ -817,6 +827,26 @@ fn validate(model: &AppModel) -> Result<()> {
             }
         }
         for ep in &resource.endpoints {
+            if let Some(internal) = ep.internal_port {
+                ensure!(
+                    internal != 0
+                        && matches!(resource.kind, ResourceKindSpec::Container { .. })
+                        && !resource
+                            .endpoints
+                            .iter()
+                            .any(|e| e.target == EndpointTarget::Fixed(internal)),
+                    "invalid internal listener for '{name}.{}'",
+                    ep.name
+                );
+                ensure!(
+                    resource.replicas == 1,
+                    "broker '{name}' requires a single instance"
+                );
+                ensure!(
+                    !resource.is_persistent_container(),
+                    "broker '{name}' advertises a per-session port, use data_volume() instead of a persistent container"
+                );
+            }
             ensure!(
                 valid_name(&ep.name) && !matches!(ep.target, EndpointTarget::Fixed(0)),
                 "invalid TCP endpoint '{name}.{}'",
@@ -897,10 +927,21 @@ fn validate(model: &AppModel) -> Result<()> {
                 );
             }
         }
-        for reference in resource
+        let projections = resource
+            .env
+            .values()
+            .chain(&resource.connection_string)
+            .flat_map(EnvValue::parts)
+            .filter_map(|value| {
+                value
+                    .endpoint()
+                    .map(|ep| (ep, matches!(value, EnvValue::PublishedAddress(_))))
+            });
+        for (reference, advertised) in resource
             .wait_for
             .iter()
-            .chain(resource.env.values().flat_map(EnvValue::endpoints))
+            .map(|ep| (ep, false))
+            .chain(projections)
         {
             let endpoint = resources
                 .get(reference.resource.as_str())
@@ -909,11 +950,16 @@ fn validate(model: &AppModel) -> Result<()> {
                         .endpoints
                         .iter()
                         .find(|e| e.name == reference.endpoint)
-                });
+                })
+                .with_context(|| {
+                    format!(
+                        "'{}' references unknown endpoint '{}.{}'",
+                        resource.name, reference.resource, reference.endpoint
+                    )
+                })?;
             ensure!(
-                endpoint.is_some(),
-                "'{}' references unknown endpoint '{}.{}'",
-                resource.name,
+                !advertised || endpoint.internal_port.is_some(),
+                "published address requires separate host and container listeners on '{}.{}'",
                 reference.resource,
                 reference.endpoint
             );
@@ -1176,6 +1222,21 @@ mod tests {
             .endpoint("web", 4001)
             .wait_tcp(endpoint("first", "web"));
         assert!(app.validate().unwrap_err().to_string().contains("cyclic"));
+    }
+
+    #[test]
+    fn rejects_broker_address_without_a_separate_listener() {
+        let app = ResourceBuilder::new();
+        let server = app.add_container("api", "example").http_endpoint(8080);
+        server.env(
+            "ADVERTISE",
+            EnvValue::PublishedAddress(server.get_endpoint("http")),
+        );
+        assert!(app
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("separate host and container listeners"));
     }
 
     #[test]

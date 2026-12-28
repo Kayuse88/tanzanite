@@ -210,6 +210,9 @@ pub enum ResourceKindSpec {
 pub struct EndpointSpec {
     pub name: String,
     pub target: EndpointTarget,
+    /// Alternate listener for peers on the container network. Brokers such
+    /// as Kafka return a different address depending on the listener used.
+    pub internal_port: Option<u16>,
     /// Optional override. Use [`Self::scheme`] to include the inferred default.
     pub scheme: Option<String>,
 }
@@ -324,6 +327,9 @@ pub enum EnvValue {
     UrlParameter(String),
     Expression(ReferenceExpression),
     Address(EndpointRef),
+    /// Host-facing address advertised by a broker, even inside its container.
+    /// Requires a separate [internal listener](EndpointSpec::internal_port).
+    PublishedAddress(EndpointRef),
     Url(EndpointRef),
     Host(EndpointRef),
     Port(EndpointRef),
@@ -336,7 +342,11 @@ impl EnvValue {
             Self::Literal(_) | Self::Parameter(_) | Self::UrlParameter(_) | Self::Expression(_) => {
                 None
             }
-            Self::Address(e) | Self::Url(e) | Self::Host(e) | Self::Port(e) => Some(e),
+            Self::Address(e)
+            | Self::PublishedAddress(e)
+            | Self::Url(e)
+            | Self::Host(e)
+            | Self::Port(e) => Some(e),
         }
     }
 

@@ -27,12 +27,7 @@ pub(crate) fn portable_service_key(service: &str, endpoint: &str) -> String {
 }
 
 pub(crate) fn portable_connection_key(service: &str, kind: ConnectionKind) -> String {
-    let suffix = match kind {
-        ConnectionKind::Generic => "URL",
-        ConnectionKind::Database => "DATABASE_URL",
-        ConnectionKind::Redis => "REDIS_URL",
-    };
-    format!("{}_{suffix}", env_segment(service))
+    format!("{}_{}", env_segment(service), kind.portable_suffix())
 }
 
 /// Read the URL of a named endpoint, for example `service_url("api", "http")`.
@@ -61,11 +56,14 @@ fn is_endpoint_url(value: &str) -> bool {
 }
 
 /// Read the connection string exported by a referenced service.
+/// RabbitMQ exports an AMQP URI. Kafka exports its bootstrap address as `host:port`.
 pub fn connection_string(service: &str) -> Result<String> {
     read(&[
         portable_connection_key(service, ConnectionKind::Generic),
         portable_connection_key(service, ConnectionKind::Redis),
         portable_connection_key(service, ConnectionKind::Database),
+        portable_connection_key(service, ConnectionKind::RabbitMq),
+        portable_connection_key(service, ConnectionKind::Kafka),
         connection_key(service),
     ])
 }
@@ -379,10 +377,12 @@ mod tests {
             ("STORE_DATABASE_URL", "postgresql://db/private"),
             ("STORE_URL", "https://not-an-endpoint"),
             ("STORE_REDIS_URL", "redis://default:secret@cache:6379"),
+            ("STORE_RABBITMQ_URL", "amqp://user:secret@queue:5672/%2F"),
+            ("STORE_KAFKA_BOOTSTRAP_SERVERS", "events:9092"),
             ("STORE_ADMIN_URL", "https://user:secret@admin"),
             ("STORE_PRIVATE_URL", "https://admin/?token=secret"),
         ]);
-        for endpoint in ["redis", "admin", "private"] {
+        for endpoint in ["redis", "rabbitmq", "kafka", "admin", "private"] {
             assert!(resolver.urls("store", endpoint).is_err());
         }
         for logical in [
@@ -413,6 +413,9 @@ mod tests {
                 .env("services__old__http__0", "http://old")
                 .env("CACHE_REDIS_URL", "redis://default:secret@cache")
                 .env("ORDERS_DB_DATABASE_URL", "postgresql://orders")
+                .env("JOBS_RABBITMQ_URL", "amqp://user:secret@queue:5672/%2F")
+                .env("ORDER_EVENTS_KAFKA_BOOTSTRAP_SERVERS", "events:9092")
+                .env("ConnectionStrings__order-events", "legacy")
                 .env("EXTERNAL_URL", "custom")
                 .env("ConnectionStrings__external", "legacy")
                 .env("ConnectionStrings__other", "other")
@@ -430,6 +433,12 @@ mod tests {
         assert!(service_url("cache", "redis").is_err());
         assert_eq!(connection_string("cache")?, "redis://default:secret@cache");
         assert_eq!(connection_string("orders-db")?, "postgresql://orders");
+        assert_eq!(
+            connection_string("jobs")?,
+            "amqp://user:secret@queue:5672/%2F"
+        );
+        assert!(service_url("jobs", "rabbitmq").is_err());
+        assert_eq!(connection_string("order-events")?, "events:9092");
         assert_eq!(connection_string("external")?, "custom");
         assert_eq!(connection_string("other")?, "other");
         assert!(connection_string("missing").is_err());

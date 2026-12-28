@@ -16,7 +16,7 @@ mod tests;
 /// The consumer's convention for environment variables created by `reference()`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum EnvStyle {
-    /// Uppercase names such as `API_URL`, `DATABASE_URL` and `CACHE_REDIS_URL`.
+    /// Uppercase names such as `API_URL`, `DATABASE_URL` and `KAFKA_BOOTSTRAP_SERVERS`.
     /// Used by Rust, JavaScript, Python, containers and other executables.
     #[default]
     Portable,
@@ -48,6 +48,22 @@ pub enum ConnectionKind {
     Generic,
     Database,
     Redis,
+    /// An authenticated AMQP URI.
+    RabbitMq,
+    /// A bootstrap address in `host:port` format.
+    Kafka,
+}
+
+impl ConnectionKind {
+    pub(crate) fn portable_suffix(self) -> &'static str {
+        match self {
+            Self::Generic => "URL",
+            Self::Database => "DATABASE_URL",
+            Self::Redis => "REDIS_URL",
+            Self::RabbitMq => "RABBITMQ_URL",
+            Self::Kafka => "KAFKA_BOOTSTRAP_SERVERS",
+        }
+    }
 }
 
 pub(crate) fn env_segment(name: &str) -> String {
@@ -380,7 +396,7 @@ impl AppModel {
             }
         }
         // Aggregate before assigning short keys. Declaration order and multiple
-        // aliases of the same database must not affect the default connection.
+        // aliases of the same provider must not affect the default connection.
         for ((alias, provider), names) in endpoints {
             // A named endpoint may be selected alongside a connection string.
             // In that case the connection owns the service-level key.
@@ -396,12 +412,10 @@ impl AppModel {
         }
         for (kind, mut sources) in connections {
             if sources.len() == 1 {
-                let key = match kind {
-                    ConnectionKind::Database => "DATABASE_URL",
-                    ConnectionKind::Redis => "REDIS_URL",
-                    ConnectionKind::Generic => continue,
-                };
-                insert(key.to_owned(), sources.pop_first().unwrap().1)?;
+                insert(
+                    kind.portable_suffix().to_owned(),
+                    sources.pop_first().unwrap().1,
+                )?;
             }
         }
         generated.extend(bindings);

@@ -96,6 +96,8 @@ fn add_accepts_only_individual_integrations() -> Result<()> {
         "redis",
         "postgres",
         "mysql",
+        "rabbitmq",
+        "kafka",
     ];
     for group in ["frontend", "databases", "full", "tanzanite-frontend"] {
         let output = cli(&root).args(["add", group]).output()?;
