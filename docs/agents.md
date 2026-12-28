@@ -59,12 +59,18 @@ tanzanite otel metrics api --name http.server.request.duration.mean --run "$id" 
 
 The first command selects the most recent failed trace and exits with an error if no trace matches. Empty arrays in CLI output indicate no matching records in this session's retained history. Check the workload's instrumentation and exporter settings if you expected data. For retention and filters, see [Query OpenTelemetry](../README.md#query-opentelemetry).
 
+## Check local secrets
+
+Use `tanzanite secret list --json` or `tanzanite secret get api-key --json` to check a Host's stored entries. Choose a Host with `--manifest-path`. These commands work before launch and do not resolve environment overrides. Use an existing environment variable with `tanzanite secret set api-key --from-env API_KEY --json` when authorized to save it. For a new random value, use `tanzanite secret generate signing-key --json`. Keep plaintext out of commands and reports. See [storage and precedence](../README.md#manage-local-secrets).
+
 ## Read results
 
 Place `--json` before or after the command. Read stdout separately from stderr, which may include Cargo diagnostics. Check the exit code before using results. Successful commands generally return a single object with `ok` and `command`.
 
 | Command | JSON output |
 | --- | --- |
+| `secret list` | `secrets` array of local names, sorted and case-sensitive. |
+| `secret get`, `secret set`, `secret generate`, `secret remove` | `name` and `configured` after the operation. Missing entries return `not_found` on get or remove. Generating over an existing name returns `secret_exists` unless explicitly replaced with `--force`. |
 | `sessions` | `sessions` array with run ID, workspace, PID, runtime, startup readiness and resource count. Older Hosts may report null readiness and runtime. |
 | `run --detach` | Session fields, `detached: true` and a `resources` snapshot. |
 | `run` | Newline-delimited `started` and `exited` events. The first event means the process spawned. It can precede API registration and readiness. |

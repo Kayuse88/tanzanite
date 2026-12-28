@@ -169,15 +169,16 @@ impl ResourceBuilder {
         self.register_parameter(name.into(), ParameterKind::Parameter)
     }
 
-    /// Declare a secret with the same lookup rules as [`Self::add_parameter`].
-    /// Prefer an environment source or [`Parameter::generate`] to embedding credentials.
+    /// Declare a secret. Local runs check the environment, then the value saved
+    /// by `tanzanite secret set NAME`, then any configured fallback.
     pub fn add_secret(&self, name: impl Into<String>) -> Parameter<'_> {
         self.register_parameter(name.into(), ParameterKind::Secret)
     }
 
     /// Declare an external connection string without launching a workload.
-    /// The Host checks `TANZANITE_CONNECTION_STRING_DB` then `DB_URL`
-    /// for a declaration named `db`. Use `reference()` or `reference_as()` to import it.
+    /// A local declaration named `db` checks `TANZANITE_CONNECTION_STRING_DB`,
+    /// then `ConnectionStrings__db`, then the local secret named `db`.
+    /// Use `reference()` or `reference_as()` to import it.
     pub fn add_connection_string(&self, name: impl Into<String>) -> Parameter<'_> {
         self.register_parameter(name.into(), ParameterKind::ConnectionString)
     }
@@ -223,13 +224,14 @@ impl Parameter<'_> {
         EnvValue::UrlParameter(self.name())
     }
 
-    /// Read only this Host environment variable in place of the standard keys.
+    /// Replace the standard environment keys with this one. Local secret lookup
+    /// still uses the name passed to the builder when this variable is absent.
     pub fn from_env(self, key: impl Into<String>) -> Self {
         let key = key.into();
         self.update(|p| p.source = Some(key))
     }
 
-    /// Use this literal when the configured environment source is absent.
+    /// Use this literal when neither an environment source nor a local secret supplies a value.
     pub fn default(self, value: impl Into<String>) -> Self {
         let value = value.into();
         self.update(|p| p.default = Some(value))

@@ -101,7 +101,7 @@ db.connection_string(expr!(
 host.add_process("worker", "./worker").reference(db);
 ```
 
-Supply `DB_PASSWORD` to the Host. It resolves inputs at startup and builds `DB_URL` for the worker's network. Expressions join values literally. Use `host.add_connection_string("orders")` for an existing database or `host.add_secret("key").generate()` for a per-run secret. See [parameters, secrets and reference expressions](https://github.com/Kayuse88/tanzanite#parameters-secrets-and-reference-expressions) for lookup rules and masking limits.
+Supply `DB_PASSWORD` to the Host or save a developer value with `tanzanite secret set db-password`. The CLI prompts without echo and stores the value in a per-Host plaintext file under the user data directory. The environment takes precedence. Use `tanzanite secret list` to check stored names. See [Manage local secrets](https://github.com/Kayuse88/tanzanite#manage-local-secrets). It resolves inputs at startup and builds `DB_URL` for the worker's network. Expressions join values literally. Use `host.add_connection_string("orders")` for an existing database or `host.add_secret("key").generate()` for a per-run secret. See [parameters, secrets and reference expressions](https://github.com/Kayuse88/tanzanite#parameters-secrets-and-reference-expressions) for lookup rules and masking limits.
 
 ## Wait for services and tasks
 
@@ -159,6 +159,7 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | `postgres` | `add_postgres` with PostgreSQL logical databases |
 | `mysql` | `add_mysql` with MySQL logical databases |
 | `cargo` | Cargo project build helpers used by `rust` |
+| `secrets` | Local secret storage for the standalone CLI. Hosts already support local secrets through `host`. |
 | `http` | Rust HTTP client for service discovery |
 | `testing` | `tanzanite::testing::TestApp` for isolated integration tests. Enables `host`. |
 

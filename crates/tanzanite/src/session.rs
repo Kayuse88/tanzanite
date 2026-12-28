@@ -23,6 +23,36 @@ pub fn host_path(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::path::absolute(base.join(path))
 }
 
+/// Shared location for per-Host local data, independent of runtime sessions.
+#[cfg(any(feature = "host", feature = "secrets"))]
+pub(crate) fn data_dir() -> anyhow::Result<PathBuf> {
+    use anyhow::{anyhow, ensure};
+    let dir = env::var_os("TANZANITE_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            #[cfg(windows)]
+            let base = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+            #[cfg(unix)]
+            let base = env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
+            base.map(|p| p.join("tanzanite"))
+        })
+        .ok_or_else(|| anyhow!("cannot locate data directory, set TANZANITE_DATA_DIR"))?;
+    ensure!(dir.is_absolute(), "TANZANITE_DATA_DIR must be absolute");
+    Ok(dir)
+}
+
+/// Preserve the existing identifier used for volumes and database passwords.
+/// The input must be the canonical Host package directory.
+#[cfg(any(feature = "host", feature = "secrets"))]
+pub(crate) fn host_id(host: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(host.as_os_str().as_encoded_bytes());
+    format!("{digest:x}")[..16].to_owned()
+}
+
 /// The per-user root for discovering local Host sessions.
 pub fn runtime_dir() -> io::Result<PathBuf> {
     let dir = match env::var_os("TANZANITE_RUNTIME_DIR") {

@@ -19,6 +19,8 @@ host = [
     "dep:tonic", "dep:uuid", "dep:zip",
 ]
 cargo = ["dep:serde_json", "dep:sha2", "dep:tokio"]
+# Allow the CLI to manage local secrets without pulling in the Host runtime.
+secrets = ["dep:base64", "dep:getrandom", "dep:libc", "dep:serde_json", "dep:sha2", "dep:tempfile"]
 http = ["dep:reqwest"]
 testing = ["host"]
 rust = ["host", "cargo"]

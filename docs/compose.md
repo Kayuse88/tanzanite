@@ -64,6 +64,6 @@ The built-in database integrations have image-specific probes. Generated HTTP pr
 
 ## Supply inputs
 
-Connection strings and environment expressions use Compose interpolation. The publisher emits no resolved credentials or secret defaults. For `deploy` supply parameters through the Host's usual environment variables, including any `from_env` overrides. The Host passes resolved values to the Compose child process. For persistent data, keep the same credentials across deployments.
+Connection strings and environment expressions use Compose interpolation. The publisher emits no resolved credentials or secret defaults. The Compose commands skip the [local development secret store](../README.md#manage-local-secrets), including during `deploy --dry-run`. For `deploy` supply parameters through the Host's usual environment variables, including any `from_env` overrides. The Host passes resolved values to the Compose child process. For persistent data, keep the same credentials across deployments.
 
 To run Compose directly, copy `.env.example` to `.env` next to the manifest, supply values and keep the file out of source control. Use the normalized variable names shown in the example. For passwords containing reserved URI characters, supply the raw value and its percent-encoded `_URLENCODED` companion when indicated. The Tanzanite deploy command handles this encoding for you. When invoking `docker compose` directly, even `docker compose down` needs the referenced variables. Never put secrets in literal environment values, build arguments or Docker commands.

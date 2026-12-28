@@ -12,13 +12,7 @@ use sha2::{Digest, Sha256};
 use super::client::literal;
 use super::{network, Kind};
 use crate::host::backend::Client;
-
-/// The Host passes its canonical package directory. Keep the engine name stable
-/// across runs and distinguish identically named resources in other projects.
-pub(crate) fn host_id(host: &Path) -> String {
-    let digest = Sha256::digest(host.as_os_str().as_encoded_bytes());
-    format!("{digest:x}")[..16].to_owned()
-}
+use crate::session::{data_dir, host_id};
 
 /// Database images run their initialization scripts as an unprivileged user.
 /// Persistent containers can restart after the session's temporary files vanish.
@@ -36,9 +30,7 @@ pub(crate) fn prepare_initialization(
             continue;
         }
         let directory = if persistent {
-            let stable = crate::host::parameters::data_dir()?
-                .join("initialization")
-                .join(host_id(host));
+            let stable = data_dir()?.join("initialization").join(host_id(host));
             crate::cache::private_dir(&stable)?;
             stable
         } else {

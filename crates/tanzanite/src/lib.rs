@@ -44,6 +44,9 @@ mod lifecycle;
 mod parameter;
 mod reference;
 mod runtime;
+#[cfg(any(feature = "host", feature = "secrets"))]
+#[doc(hidden)]
+pub mod secrets;
 mod session;
 #[cfg(feature = "testing")]
 pub mod testing;

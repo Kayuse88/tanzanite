@@ -380,7 +380,7 @@ The API receives the custom connection string in `DB_URL`. A local process gets 
 | `host.add_secret("db-password")` | `TANZANITE_PARAMETER_DB_PASSWORD` | `Parameters__db-password` |
 | `host.add_connection_string("orders")` | `TANZANITE_CONNECTION_STRING_ORDERS` | `ConnectionStrings__orders` |
 
-`.from_env("KEY")` replaces both lookup keys. The Host validates names and references at `build()`, then reads every declared input once at the beginning of `run()`, before preparing projects or starting the runtime. Missing inputs fail startup unless you choose one fallback.
+`.from_env("KEY")` replaces both lookup keys. The Host validates names and references at `build()`, then reads every declared input once at the beginning of `run()`, before preparing projects or starting the runtime. For local secrets and external connection strings, the Host checks the [local secret store](#manage-local-secrets) after the environment and before the declared fallback. Ordinary parameters only use the environment and declared fallback. A missing required input fails startup.
 
 - `.default("app")` supplies a literal if the source is absent. Keep credentials out of source code.
 - `.optional()` supplies an empty string for an absent value. Secrets and external connection strings otherwise reject empty values.
@@ -397,6 +397,26 @@ host.add_process("worker", "./worker")
 The worker receives `STORE_URL`. An external connection has no workload to wait for. Use `.env("DATABASE_URL", orders)` to choose a different variable name.
 
 **Secret handling.** The Host removes declared source keys from the environment inherited by workloads and maps values to consumers explicitly. Tanzanite masks exact and URI-encoded secret and external connection string values as `***` in console output, startup task logs, status messages and telemetry text. This cannot cover fragments or application-specific encodings. The Host, build tools, container engine and workloads that receive the values can access plaintext. Avoid logging credentials and treat engine diagnostics as private.
+
+### Manage local secrets
+
+Use the CLI and Host SDK from this checkout. The published 0.5.1 Host predates local secret storage. From your project directory, use the exact, case-sensitive name passed to `add_secret` or `add_connection_string`. For `host.add_secret("db-password").from_env("DB_PASSWORD")`, save `db-password`. If `DB_PASSWORD` is set at startup, it takes precedence.
+
+```sh
+tanzanite secret set db-password
+tanzanite secret set orders --from-env ORDERS_DSN
+tanzanite secret generate signing-key
+tanzanite secret list --json
+tanzanite secret get db-password
+tanzanite secret remove signing-key
+```
+
+- `set` saves or replaces a value through a hidden terminal prompt. Use `--stdin` with a pipe or `--from-env VARIABLE` to copy an environment variable. With `--json`, use one of these noninteractive inputs. Standard input strips one trailing LF or CRLF. Values must be nonempty UTF-8 without NUL and at most 64 KiB. The CLI rejects positional values.
+- `generate` saves a persistent URL-safe value from 32 random bytes. Use `--force` to replace an existing value. Changing a stored password does not change an initialized database's password.
+- `list` returns names and `get` checks whether a local entry exists. Neither prints values. These commands inspect the local store independently of the running Host, environment variables and generated database credentials.
+- Use `--manifest-path path/to/host/Cargo.toml` to select a Host. All commands support `--json` and the alias `secrets`. Changes apply at the next Host launch, including `cargo run`. Restarting an individual resource keeps the current session's values.
+
+**Storage.** The CLI stores development values in a plaintext file under `TANZANITE_DATA_DIR/secrets/<host-id>/secrets.json`. The ID comes from the canonical Host package directory, so moving the Host selects a different store. The data directory defaults to `$XDG_DATA_HOME/tanzanite` or `$HOME/.local/share/tanzanite` on Unix and `%LOCALAPPDATA%\tanzanite` on Windows. On Unix the secret directories use mode `0700` and files use `0600`. Keep this directory private and outside source control. Use separate credentials for deployment. The [Compose commands](docs/compose.md#supply-inputs) skip this development store.
 
 ### Health checks and startup dependencies
 
@@ -641,7 +661,7 @@ Packaged releases work with the default settings. You can use the following sett
 | `TANZANITE_DCP_PATH` | Sets an explicit executable path for Microsoft DCP. |
 | `TANZANITE_DCP_AUTO_INSTALL` | Set to `0` to prevent downloading DCP on a cache miss. Defaults to `1`. |
 | `TANZANITE_CACHE_DIR` | Overrides the user-specific cache directory for the bundled DCP and the Host’s verified NuGet package. Defaults to `~/Library/Caches/tanzanite` on macOS, `$XDG_CACHE_HOME/tanzanite` or `~/.cache/tanzanite` on Linux, and `%LOCALAPPDATA%\tanzanite` on Windows. |
-| `TANZANITE_DATA_DIR` | Sets the private, absolute data directory used for persistent generated integration credentials and initialization SQL for persistent containers. |
+| `TANZANITE_DATA_DIR` | Sets the private, absolute data directory for [local secrets](#manage-local-secrets), persistent generated integration credentials and initialization SQL for persistent containers. |
 | `TANZANITE_RUNTIME_DIR` | Sets the user-specific absolute path for session registration files for running Hosts. |
 | `TANZANITE_RESOURCE_TIMEOUT_SECS` | Sets the timeout for network setup, each service or dependency-linked task including waits, and each resource command. Defaults to 120 seconds per operation. Standalone pre-start tasks have no time limit. |
 | `TANZANITE_TUNNEL_BASE_IMAGE` | Overrides the base image DCP uses to build its container-to-host tunnel client. Leave unset to use the DCP default. |
@@ -680,7 +700,7 @@ Run the process integration tests for cleanup, startup tasks, environment inject
 cargo test --locked -p tanzanite --all-features --lib dcp::pinned_dcp -- --ignored
 cargo test --locked -p tanzanite --all-features --test startup_tasks --test environment --test health_dependencies -- --ignored
 cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
-cargo test --locked -p tanzanite-cli --test dashboard -- --ignored
+cargo test --locked -p tanzanite-cli --test dashboard --test otel --test secret -- --ignored --test-threads=1
 ```
 
 The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17` or `mysql:8.4`). The separate HTTPS test uses `caddy:2-alpine`.

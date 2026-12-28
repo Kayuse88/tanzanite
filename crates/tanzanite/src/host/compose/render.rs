@@ -14,7 +14,7 @@ use super::{literal, Inputs};
 
 pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result<Value> {
     let mut doc =
-        json!({"name":format!("tanzanite-{}",crate::host::dcp::host_id(host)), "services":{}});
+        json!({"name":format!("tanzanite-{}",crate::session::host_id(host)), "services":{}});
     let mut ports = BTreeMap::new();
     let mut checks = BTreeMap::new();
     for spec in &model.resources {

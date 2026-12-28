@@ -13,6 +13,10 @@ Use `tanzanite sessions --json` to find active runs in this Cargo workspace. Reu
 
 When asked to start a new session, use `tanzanite run --detach --no-dashboard --json` and record the returned `run_id`. Replace `--no-dashboard` with `--open` when asked to open the dashboard. Use the project default unless a runtime is requested. Select the built-in runtime with `--runtime rust` or Microsoft DCP with `--runtime microsoft`. To diagnose prerequisites use `tanzanite doctor --json`. For a foreground run, `run --json` streams events until exit.
 
+## Local secrets
+
+Use `tanzanite secret list --json` or `tanzanite secret get <name> --json` to check stored names without seeing values. Use the same Host manifest as for `run`. With authorization, save an existing environment variable using `tanzanite secret set <name> --from-env <variable> --json` or create a random value with `tanzanite secret generate <name> --json`. Never put a value in arguments or reports. The per-Host development file is plaintext. Environment values take precedence at the next Host launch. Confirm the intended key before overwriting or removing it.
+
 ## Inspect and operate
 
 - `tanzanite ps --run <id> --json` returns an array. Use the reported resource names, endpoints, health, replica states, available actions and custom commands. Use the advertised endpoint for clients. Logs can show an internal port behind the proxy, and addresses may change between runs.

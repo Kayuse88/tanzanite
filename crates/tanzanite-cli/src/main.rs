@@ -6,6 +6,7 @@ mod output;
 mod project;
 mod run;
 mod scaffold;
+mod secret;
 mod session;
 mod skill;
 mod tools;
@@ -64,6 +65,12 @@ enum Action {
     /// Inspect or install the bundled Tanzanite agent skill
     #[command(visible_alias = "skills")]
     Skill(skill::Options),
+    /// Manage local development secrets for one Host
+    ///
+    /// Values are stored in a per-user plaintext file outside the project by
+    /// default. Changes take effect on the next Host launch.
+    #[command(visible_alias = "secrets")]
+    Secret(secret::Options),
     /// Materialize the packaged CLI's DCP on request from a Microsoft runtime Host
     #[command(hide = true)]
     ResolveBundledDcp,
@@ -226,10 +233,18 @@ async fn main() {
             );
             std::process::exit(error.exit_code());
         }
+        if error.use_stderr()
+            && error.kind() != clap::error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            && secret::invoked()
+        {
+            // A mistakenly supplied positional value must not be echoed by clap.
+            eprintln!("Invalid secret arguments. Use 'tanzanite secret --help'. Supply values via a hidden prompt, --stdin or --from-env NAME.");
+            std::process::exit(error.exit_code());
+        }
         error.exit()
     });
     let name = match matches.subcommand() {
-        Some((command @ ("skill" | "otel"), sub)) => {
+        Some((command @ ("skill" | "otel" | "secret"), sub)) => {
             format!("{command} {}", sub.subcommand_name().unwrap_or_default())
         }
         Some((command, _)) => command.to_owned(),
@@ -261,6 +276,7 @@ async fn execute(cli: Cli) -> Result<i32> {
         )),
         Action::Dap(options) => dap::run(manifest, options).await,
         Action::Skill(options) => skill::execute(options, json),
+        Action::Secret(options) => secret::execute(manifest, options, json).await,
         Action::Otel(options) => otel::execute(manifest, options, json).await,
         Action::Sessions { all } => {
             let workspace = if all {

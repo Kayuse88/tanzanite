@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::secrets::{generate, Store};
+use crate::session::{data_dir, host_id};
 use crate::{AppModel, ParameterSpec, ResourceKindSpec};
 use anyhow::{anyhow, bail, ensure, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -27,7 +29,12 @@ impl Parameters {
 
     /// Compose validation must never create, read or rotate stored credentials.
     pub(crate) fn preview(model: &AppModel) -> Result<Self> {
-        Self::resolve_inputs(&model.parameters, |key| env::var_os(key), generate)
+        Self::resolve_inputs(
+            &model.parameters,
+            |key| env::var_os(key),
+            |_| Ok(None),
+            |_| generate(),
+        )
     }
 
     pub(crate) fn resolve_model(model: &AppModel, deployment: bool) -> Result<Self> {
@@ -47,18 +54,29 @@ impl Parameters {
                 options.data_password.as_deref()
             })
             .collect::<BTreeSet<_>>();
+        // Read a single snapshot only if a local secret has no environment
+        // source. Compose deployments never inherit developer credentials.
+        let mut local = None;
         Self::resolve_inputs(
             &model.parameters,
             |key| env::var_os(key),
             |name| {
+                if deployment {
+                    return Ok(None);
+                }
+                let values = match &mut local {
+                    Some(values) => values,
+                    None => local.insert(Store::for_host(&crate::host_path(".")?)?.snapshot()?),
+                };
+                Ok(values.remove(name))
+            },
+            |name| {
                 if stored.contains(name) {
                     let host = crate::host_path(".")?.canonicalize()?;
-                    let path = data_dir()?
-                        .join("credentials")
-                        .join(crate::host::dcp::host_id(&host));
+                    let path = data_dir()?.join("credentials").join(host_id(&host));
                     stored_secret(&path, name)
                 } else {
-                    generate(name)
+                    generate()
                 }
             },
         )
@@ -69,12 +87,13 @@ impl Parameters {
         specs: &[ParameterSpec],
         read: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Self> {
-        Self::resolve_inputs(specs, read, generate)
+        Self::resolve_inputs(specs, read, |_| Ok(None), |_| generate())
     }
 
     fn resolve_inputs(
         specs: &[ParameterSpec],
         read: impl Fn(&str) -> Option<OsString>,
+        mut local: impl FnMut(&str) -> Result<Option<String>>,
         generate: impl Fn(&str) -> Result<String>,
     ) -> Result<Self> {
         let mut values = BTreeMap::new();
@@ -83,19 +102,22 @@ impl Parameters {
         for spec in specs {
             let keys = spec.env_keys();
             let name = &spec.name;
-            let value = match keys.iter().find_map(|key| read(key).map(|v| (key, v))) {
-                Some((key, raw)) => raw
-                    .into_string()
-                    .map_err(|_| anyhow!("invalid UTF-8 in '{key}' for parameter '{name}'"))?,
-                None => match &spec.default {
-                    Some(value) => value.clone(),
-                    None if spec.generate => generate(name)?,
-                    None if spec.optional => String::new(),
-                    None => bail!(
-                        "missing required parameter '{name}', set {}",
-                        keys.join(" or ")
-                    ),
-                },
+            let provided = match keys.iter().find_map(|key| read(key).map(|v| (key, v))) {
+                Some((key, raw)) => Some(
+                    raw.into_string()
+                        .map_err(|_| anyhow!("invalid UTF-8 in '{key}' for parameter '{name}'"))?,
+                ),
+                None if spec.is_secret() => local(name)?,
+                None => None,
+            };
+            let value = match provided.or_else(|| spec.default.clone()) {
+                Some(value) => value,
+                None if spec.generate => generate(name)?,
+                None if spec.optional => String::new(),
+                None => bail!(
+                    "missing required parameter '{name}', set {}",
+                    keys.join(" or ")
+                ),
             };
             if spec.is_secret() {
                 ensure!(spec.optional || !value.is_empty(), "empty secret '{name}'");
@@ -140,30 +162,6 @@ impl Parameters {
     }
 }
 
-fn generate(name: &str) -> Result<String> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).map_err(|_| anyhow!("could not generate secret '{name}'"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
-pub(crate) fn data_dir() -> Result<PathBuf> {
-    let dir = env::var_os("TANZANITE_DATA_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            #[cfg(windows)]
-            let base = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-            #[cfg(unix)]
-            let base = env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")));
-            base.map(|p| p.join("tanzanite"))
-        })
-        .ok_or_else(|| anyhow!("cannot locate data directory, set TANZANITE_DATA_DIR"))?;
-    ensure!(dir.is_absolute(), "TANZANITE_DATA_DIR must be absolute");
-    Ok(dir)
-}
-
 // Publish only complete files. Two Hosts starting concurrently must agree on one
 // password. Never replace an unreadable or damaged file with a fresh password.
 fn stored_secret(dir: &Path, name: &str) -> Result<String> {
@@ -171,7 +169,7 @@ fn stored_secret(dir: &Path, name: &str) -> Result<String> {
     let path = dir.join(format!("{name}.key"));
     if !path.try_exists()? {
         let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-        temp.write_all(generate(name)?.as_bytes())?;
+        temp.write_all(generate()?.as_bytes())?;
         temp.as_file().sync_all()?;
         match temp.persist_noclobber(&path) {
             Ok(_) => (),
@@ -218,6 +216,37 @@ mod tests {
 
     use super::*;
     use crate::Host;
+
+    #[test]
+    fn local_secrets_are_checked_after_environment_and_before_fallbacks() -> Result<()> {
+        let host = Host::new();
+        host.add_secret("supplied").from_env("CUSTOM_SOURCE");
+        host.add_secret("stored").generate();
+        host.add_secret("optional").optional();
+        host.add_connection_string("orders").default("fallback");
+        host.add_parameter("plain").default("unchanged");
+        let resolved = Parameters::resolve_inputs(
+            &host.model().parameters,
+            |key| (key == "CUSTOM_SOURCE").then(|| "env-value".into()),
+            |name| match name {
+                "stored" | "optional" | "orders" => Ok(Some(format!("local/{name}"))),
+                _ => panic!("unexpected local lookup for {name}"),
+            },
+            |_| panic!("a local value should suppress generation"),
+        )?;
+        assert_eq!(resolved.get("supplied")?, "env-value");
+        assert_eq!(resolved.get("stored")?, "local/stored");
+        assert_eq!(resolved.get("optional")?, "local/optional");
+        assert_eq!(resolved.get("orders")?, "local/orders");
+        assert_eq!(resolved.get("plain")?, "unchanged");
+        assert_eq!(
+            resolved
+                .redactor
+                .redact("env-value local/stored local%2Forders"),
+            "*** *** ***"
+        );
+        Ok(())
+    }
 
     #[test]
     fn sources_override_fallbacks_and_never_expand_their_own_contents() {
@@ -338,8 +367,9 @@ mod tests {
     #[tokio::test]
     async fn required_inputs_are_checked_at_run_before_any_preparation() {
         let host = Host::new();
-        let key = format!("TANZANITE_TEST_MISSING_{}", uuid::Uuid::new_v4().simple());
-        let secret = host.add_secret("api-key").from_env(&key);
+        let nonce = uuid::Uuid::new_v4().simple();
+        let key = format!("TANZANITE_TEST_MISSING_{nonce}");
+        let secret = host.add_secret(format!("api-key-{nonce}")).from_env(&key);
         host.add_process_with("service", "worker", async {
             panic!("prepared executable before checking configuration")
         })

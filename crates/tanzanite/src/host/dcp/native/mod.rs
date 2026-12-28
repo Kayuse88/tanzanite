@@ -17,8 +17,9 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use super::{host_id, Kind};
+use super::Kind;
 use crate::host::{backend::LogStream, observe::Observation, parameters::Parameters};
+use crate::session::host_id;
 use crate::{AppModel, EndpointTarget};
 use containers::Engine;
 use logs::Logs;

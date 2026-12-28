@@ -44,7 +44,7 @@ impl DcpClient {
         run_id: Uuid,
         persistent_host: Option<&Path>,
     ) -> Result<()> {
-        let id = persistent_host.map_or_else(|| run_id.to_string(), super::container::host_id);
+        let id = persistent_host.map_or_else(|| run_id.to_string(), crate::session::host_id);
         self.create(
             Kind::Network,
             NETWORK,
