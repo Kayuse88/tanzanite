@@ -11,6 +11,6 @@ If you installed a development extension from the old shared directory, install 
 
 Launch builds a Host with Cargo and automatically connects to local Rust, Node.js and Python resources. Each child session uses LLDB, the JavaScript debugger or debugpy. Restarting a resource gives its replacement a new session. Both DCP runtimes work without the Tanzanite CLI. Manual attach remains available for an existing Host or native process.
 
-Use this checkout's SDK. The SDK published as 0.5.1 predates the debug API.
+The debug API requires Tanzanite SDK 0.6.0 or later.
 
 See the [debugging guide](../docs/debugging.md) for a walkthrough, configuration options and verification.

@@ -21,7 +21,7 @@ On first use, the [extension](src/lib.rs) writes the bundled [native adapter sou
 
 ## Language support
 
-Use this checkout's SDK for automatic discovery. The Host exposes debug targets for local services registered through its typed integrations, including `add_rust_app`, `add_node_app` and `add_python_app`.
+Use Tanzanite SDK 0.6.0 or later for automatic discovery. The Host exposes debug targets for local services registered through its typed integrations, including `add_rust_app`, `add_node_app` and `add_python_app`.
 
 | Target | Prerequisite | Optional launch setting |
 | --- | --- | --- |

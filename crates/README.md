@@ -24,7 +24,7 @@ With stable Rust installed, create a new project.
 ```sh
 cargo new host
 cd host
-cargo add tanzanite@0.5 anyhow
+cargo add tanzanite@0.6 anyhow
 cargo add tokio@1 --features macros,rt-multi-thread
 ```
 
@@ -132,7 +132,7 @@ The default `host` feature includes the runtime. Each integration has its own Ca
 
 ```toml
 [dependencies]
-tanzanite = { version = "0.5", features = ["rust", "redis", "postgres"] }
+tanzanite = { version = "0.6", features = ["rust", "redis", "postgres"] }
 ```
 
 ```rust
@@ -178,7 +178,7 @@ Use `&self` on registration methods so callers can hold several resource handles
 
 ## Upgrade from 0.4
 
-1. Replace the separate Host and integration dependencies with `tanzanite = "0.5"` and the [features](#choose-an-integration) you use. Update the CLI to match your Host.
+1. Replace the separate Host and integration dependencies with `tanzanite = "0.6"` and the [features](#choose-an-integration) you use. Update the CLI to match your Host.
 2. Import `tanzanite::Host` and any types such as `tanzanite::RustApp` directly. Remove built-in extension trait imports. The methods are now available on the builder.
 3. Check the names applications read from their environment. Use `.env_style(tanzanite::EnvStyle::DotNet)` on a consumer that expects the previous `services__…` and `ConnectionStrings__…` names. Use `.env()` to set an exact key.
 

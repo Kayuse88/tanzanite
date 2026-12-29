@@ -1,6 +1,6 @@
 # Use Tanzanite from a coding agent
 
-A local agent with shell access can use the same CLI as a developer. The CLI discovers the Host, authenticates requests and prints machine-readable results. No additional server is required. These commands are in this checkout and were added after the published 0.5.1 release.
+A local agent with shell access can use the same CLI as a developer. The CLI discovers the Host, authenticates requests and prints machine-readable results. No additional server is required. Use Tanzanite CLI and Host SDK version 0.6.0 or later.
 
 ## Install the bundled skill
 

@@ -650,7 +650,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello-http"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tanzanite",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "hello-javascript"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tanzanite",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "hello-python"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tanzanite",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "hello-web"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "monorepo-host"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tanzanite",
@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "redis-api"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "redis-host"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "tanzanite",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "tanzanite"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "tanzanite-cli"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",

@@ -34,7 +34,7 @@ The following Host uses Redis, PostgreSQL and MySQL with a Rust API.
 
 ```toml
 [dependencies]
-tanzanite = { version = "0.5", features = ["rust", "redis", "postgres", "mysql"] }
+tanzanite = { version = "0.6", features = ["rust", "redis", "postgres", "mysql"] }
 ```
 
 ```rust
@@ -217,7 +217,7 @@ For ordinary HTTP requests a consumer can pass `CATALOG_URL` directly to its exi
 
 ```toml
 [dependencies]
-tanzanite = { version = "0.5", default-features = false, features = ["http"] }
+tanzanite = { version = "0.6", default-features = false, features = ["http"] }
 ```
 
 ```rust
@@ -251,10 +251,10 @@ To enable the feature manually, use the same SDK version in both dependency sect
 
 ```toml
 [dependencies]
-tanzanite = "0.5.1"
+tanzanite = "0.6.0"
 
 [dev-dependencies]
-tanzanite = { version = "0.5.1", features = ["testing"] }
+tanzanite = { version = "0.6.0", features = ["testing"] }
 ```
 
 When migrating from `tanzanite-testing`, remove the old dev dependency and replace `use tanzanite_testing::{Host, TestApp};` with the import below. For a local checkout, use the same SDK path in both dependency sections.

@@ -2,7 +2,7 @@
 
 Press **F5** to debug a Tanzanite Host and its local Rust, Node.js and Python resources together. The extension starts one Host, discovers its debuggers and opens a child session for each service replica. No `.debug()` calls or Tanzanite CLI installation are needed.
 
-Use a Tanzanite SDK with automatic debug targets on the workspace machine. The extension and its adapter are written in TypeScript and run on VS Code's bundled Node runtime.
+Use Tanzanite SDK 0.6.0 or later on the workspace machine. The extension and its adapter are written in TypeScript and run on VS Code's bundled Node runtime.
 
 | Target | Requirements and behavior |
 | --- | --- |

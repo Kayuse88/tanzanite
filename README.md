@@ -122,7 +122,7 @@ Start one **Tanzanite** launch in either [editor extension](extensions/README.md
 - In **VS Code**, install the [TypeScript extension](extensions/vscode/README.md). Choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
 - In **Zed**, install the [Rust extension](extensions/zed/README.md). Use the **Tanzanite** adapter in [debug.json](extensions/zed/examples/debug.json) and run **debugger: start**.
 
-Use the SDK from this checkout. See the [debugging guide](docs/debugging.md) for language debugger requirements, the Hello HTTP walkthrough, manual native attach and the optional CLI adapter.
+Use Tanzanite 0.6.0 or later. See the [debugging guide](docs/debugging.md) for language debugger requirements, the Hello HTTP walkthrough, manual native attach and the optional CLI adapter.
 
 ## Local dashboard
 
@@ -145,7 +145,7 @@ The Host supplies local processes with `TANZANITE_RUN_ID`, `TANZANITE_RESOURCE_N
 
 ## Query OpenTelemetry
 
-Enable instrumentation and an OTLP exporter in each service. The Host collects telemetry even with `--no-dashboard` or `TANZANITE_DASHBOARD=0`. Use a CLI and Host built from this checkout for telemetry queries. The published 0.5.1 Host predates this API.
+Enable instrumentation and an OTLP exporter in each service. The Host collects telemetry even with `--no-dashboard` or `TANZANITE_DASHBOARD=0`. Telemetry queries require the CLI and Host SDK version 0.6.0 or later.
 
 ```sh
 tanzanite otel logs api --severity error --since 5m
@@ -167,7 +167,7 @@ A Host is a Rust binary that depends on `tanzanite`. The default `host` feature 
 ```toml
 [dependencies]
 anyhow = "1"
-tanzanite = { version = "0.5", features = ["rust"] }
+tanzanite = { version = "0.6", features = ["rust"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -220,7 +220,7 @@ Choose each data service independently. This example uses Redis and PostgreSQL w
 
 ```toml
 [dependencies]
-tanzanite = { version = "0.5", features = ["rust", "redis", "postgres"] }
+tanzanite = { version = "0.6", features = ["rust", "redis", "postgres"] }
 ```
 
 ```rust
@@ -424,7 +424,7 @@ The worker receives `STORE_URL`. An external connection has no workload to wait 
 
 ### Manage local secrets
 
-Use the CLI and Host SDK from this checkout. The published 0.5.1 Host predates local secret storage. From your project directory, use the exact, case-sensitive name passed to `add_secret` or `add_connection_string`. For `host.add_secret("db-password").from_env("DB_PASSWORD")`, save `db-password`. If `DB_PASSWORD` is set at startup, it takes precedence.
+Local secret storage requires the CLI and Host SDK version 0.6.0 or later. From your project directory, use the exact, case-sensitive name passed to `add_secret` or `add_connection_string`. For `host.add_secret("db-password").from_env("DB_PASSWORD")`, save `db-password`. If `DB_PASSWORD` is set at startup, it takes precedence.
 
 ```sh
 tanzanite secret set db-password
@@ -632,7 +632,7 @@ Windows cross-compilation also supports the corresponding `*-pc-windows-gnullvm`
 | --- | --- | --- |
 | Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, individual feature checks, Clippy, workspace tests with all features and Python packaging tests. The dashboard runs its checks, tests and build in parallel. |
 | **Actions → Package and release Tanzanite → Run workflow** | [Package and release](.github/workflows/package.yml) | Release notes preview, workspace and packaging tests, a crates.io dry run, and a Host smoke test for each of the seven CLI archives. Nothing is published. |
-| Push a stable version tag such as `v0.5.1` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
+| Push a stable version tag such as `v0.6.0` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
 
 ### One-time setup
 
@@ -661,11 +661,11 @@ Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for d
 
 ### Release a version
 
-Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.5.1`, run
+Update the workspace version, internal dependency versions and `Cargo.lock` together. Include any [rebuilt dashboard assets](dashboard/README.md#verify-and-update-the-embedded-ui). From the reviewed commit on `main`, push a stable `vMAJOR.MINOR.PATCH` tag matching every publishable crate. For example, for version `0.6.0`, run
 
 ```sh
-git tag -a v0.5.1 -m "Tanzanite v0.5.1"
-git push origin refs/tags/v0.5.1
+git tag -a v0.6.0 -m "Tanzanite v0.6.0"
+git push origin refs/tags/v0.6.0
 ```
 
 After all archives and checksums pass verification, the workflow publishes registered crates in dependency order. The final job creates a GitHub Release with generated notes, seven CLI archives and seven checksums once both crates are on crates.io and match the packaged checksums.

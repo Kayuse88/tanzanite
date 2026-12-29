@@ -20,7 +20,7 @@ Automatic debugging is enabled only for the foreground run started by an editor.
 
 ## Install the extensions from this checkout
 
-Install Rust, Cargo and LLVM's `lldb-dap`. Check `lldb-dap --version` or, on macOS with Xcode, `xcrun lldb-dap --version`. For a custom LLVM location, set `lldbPath` in a profile or `TANZANITE_LLDB_DAP` in the editor environment. Rebuild the Host with the SDK from this checkout to use automatic debugging and attach. The published 0.5.1 SDK predates the debug target endpoint.
+Install Rust, Cargo and LLVM's `lldb-dap`. Check `lldb-dap --version` or, on macOS with Xcode, `xcrun lldb-dap --version`. For a custom LLVM location, set `lldbPath` in a profile or `TANZANITE_LLDB_DAP` in the editor environment. Build the Host with Tanzanite 0.6.0 or later to use automatic debugging and attach.
 
 | Editor | Install | Hello HTTP profiles for the repository root |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ The optional `debug` object is scoped to the editor's run ID. Its `id` changes o
 
 ## Optional CLI adapter
 
-Existing CLI-based profiles still work. From this checkout, use the commands below to generate them. Append `--print` to review or merge entries with existing settings. The published 0.5.1 CLI predates these commands.
+Existing CLI-based profiles still work. From this checkout, use the commands below to generate them. Append `--print` to review or merge entries with existing settings. These commands require Tanzanite CLI 0.6.0 or later.
 
 ```sh
 cargo run -p tanzanite-cli -- dap setup vscode --manifest-path examples/hello-http/Cargo.toml --runtime rust --resource web
