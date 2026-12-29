@@ -27,6 +27,7 @@ mod redaction;
 mod running;
 mod runtime;
 mod telemetry;
+pub(crate) use parameters::Parameters;
 pub use running::RunningApplication;
 
 use std::collections::BTreeMap;
@@ -100,6 +101,14 @@ impl Host {
             runtime: self.runtime,
             model: draft.model,
             preparations: draft.preparations,
+            #[cfg(any(
+                feature = "turbo",
+                feature = "pnpm",
+                feature = "javascript",
+                feature = "bun",
+                feature = "yarn"
+            ))]
+            workspaces: draft.workspaces,
             debug_languages: draft.debug_languages,
         })
     }
@@ -129,6 +138,14 @@ pub struct Application {
     runtime: Runtime,
     model: AppModel,
     preparations: BTreeMap<String, ProcessPreparation>,
+    #[cfg(any(
+        feature = "turbo",
+        feature = "pnpm",
+        feature = "javascript",
+        feature = "bun",
+        feature = "yarn"
+    ))]
+    workspaces: crate::integrations::workspace::Workspaces,
     debug_languages: BTreeMap<String, &'static str>,
 }
 

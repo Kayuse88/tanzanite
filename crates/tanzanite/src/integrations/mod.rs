@@ -28,6 +28,14 @@ mod rust;
 mod turbo;
 #[cfg(feature = "valkey")]
 mod valkey;
+#[cfg(any(
+    feature = "turbo",
+    feature = "pnpm",
+    feature = "javascript",
+    feature = "bun",
+    feature = "yarn"
+))]
+pub(crate) mod workspace;
 #[cfg(feature = "yarn")]
 mod yarn;
 
@@ -57,6 +65,14 @@ pub use rust::RustApp;
 pub use turbo::TurboWorkspace;
 #[cfg(feature = "valkey")]
 pub use valkey::Valkey;
+#[cfg(any(
+    feature = "turbo",
+    feature = "pnpm",
+    feature = "javascript",
+    feature = "bun",
+    feature = "yarn"
+))]
+pub use workspace::{PackageManager, Workspace};
 #[cfg(feature = "yarn")]
 pub use yarn::YarnWorkspace;
 

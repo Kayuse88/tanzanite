@@ -6,11 +6,10 @@ This example requires a Tanzanite CLI release, Rust, Node.js 22 or later, Python
 
 ```sh
 cd examples/monorepo
-pnpm install --frozen-lockfile
 tanzanite run
 ```
 
-The initial install serves all three packages. To restart with the same dependencies, run `tanzanite run` again. Each pnpm resource and the Turbo tasks `shared#build`, `web#build`, and `web#dev` use the installed dependencies. When the dependencies change, update the installation from this directory.
+The Host detects pnpm from the root `package.json`. The workspace's `.install()` installs dependencies before the build and shares the result across all three packages. To restart with the same dependencies, run `tanzanite run` again. Each pnpm resource and the Turbo tasks `shared#build`, `web#build`, and `web#dev` use the installed dependencies. When a package manifest or the lockfile changes, the next Host startup installs dependencies again.
 
 In a second terminal, open the same directory to check the resource status and build logs.
 
@@ -25,6 +24,6 @@ tanzanite logs build-web
 | --- | --- |
 | `build-web` | `add_turbo_build` runs the `build` task for `@tanzanite/web`. Turbo builds `shared` first because of `dependsOn: ["^build"]` and the `workspace:*` dependency. Declaring `dist/**` as the output lets Turbo reuse the cached build on later runs. |
 | `api` | `add_pnpm_exec` selects `@tanzanite/api` and runs `server.py` from the package directory. `package.json` provides the pnpm package name, and the service uses the Python standard library. |
-| `web` | The Host uses `reference(api)` to provide the full URL. The call to `wait_tcp(api.get_endpoint("http"))` delays the `dev` task for `@tanzanite/web` until the API accepts TCP connections. The `passThroughEnv` setting in `turbo.json` lets Node.js receive `PORT` and `API_URL`. |
+| `web` | `frontend.add_app("web", "@tanzanite/web")` selects the web package's dev task. The Host uses `reference(api)` to provide the full URL. The call to `wait_tcp(api.get_endpoint("http"))` delays the `dev` task for `@tanzanite/web` until the API accepts TCP connections. The `passThroughEnv` setting in `turbo.json` lets Node.js receive `PORT` and `API_URL`. |
 
 The Host controls how packages run and connect. The Turbo configuration controls task dependencies, caching, and environment variable forwarding. ([Host source](host/src/main.rs), [Turbo configuration](turbo.json))

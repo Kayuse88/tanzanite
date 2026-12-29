@@ -1,5 +1,5 @@
 // Run in an isolated VS Code extension host with examples/hello-http or
-// the fixture from scripts/check_polyglot_dap.py open.
+// a fixture from scripts/check_polyglot_dap.py or scripts/check_monorepo_dap.py open.
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -31,15 +31,18 @@ export async function run() {
     type Hit = { session: DebugSession; stop: DAP.StoppedEvent['body'] };
     const stopped = new Map<string, Hit>();
     const polyglot = fs.existsSync(path.join(folder.uri.fsPath, 'worker.py'));
+    const monorepo = fs.existsSync(path.join(folder.uri.fsPath, 'turbo.json'));
     const files = new Map([['Host', 'src/main.rs']]);
     if (polyglot) {
         files.set('api', 'api/src/main.rs');
         files.set('web', 'web.js');
         files.set('worker', 'worker.py');
+    } else if (monorepo) {
+        for (const name of ['web', 'api']) files.set(name, 'packages/' + name + '/server.cjs');
     }
     for (const [name, file] of files) {
         const source = Uri.joinPath(folder.uri, file);
-        const marker = polyglot ? 'BREAK' : 'host.add_rust_app';
+        const marker = polyglot || monorepo ? 'BREAK' : 'host.add_rust_app';
         const line = fs.readFileSync(source.fsPath, 'utf8').split('\n').findIndex(s => s.includes(marker));
         assert(line >= 0, 'Missing breakpoint marker in ' + file);
         breakpoints.set(name, new SourceBreakpoint(new Location(source, new Position(line, 0))));
@@ -95,7 +98,7 @@ export async function run() {
             const point = breakpoints.get(name)!;
             assert.equal(fs.realpathSync(frame.source.path), fs.realpathSync(point.location.uri.fsPath));
             assert.equal(frame.line, point.location.range.start.line + 1);
-            if (name === 'api') debug.removeBreakpoints([point]);
+            if (polyglot && name === 'api') debug.removeBreakpoints([point]);
             await session.customRequest('continue', { threadId: stop.threadId });
             console.log('Verified', name, 'source breakpoint');
             return session;
@@ -107,20 +110,29 @@ export async function run() {
             s.parentSession?.id === root.id && s.configuration.resource === rustName && attached.has(s.id)),
             'automatic Rust attach');
         const findRust = async () => (await listTargets(folder.uri.fsPath)).find(t => t.name === rustName);
-        if (polyglot) {
-            const api = await attachedRust();
-            const [host] = hostSessions(fs.realpathSync(folder.uri.fsPath), api.configuration.runId);
+        if (polyglot || monorepo) {
+            const api = polyglot ? await attachedRust() : undefined;
+            const [host] = hostSessions(fs.realpathSync(folder.uri.fsPath), api?.configuration.runId);
             assert(host);
-            for (const name of ['worker', 'web']) {
+            for (const name of monorepo ? ['web', 'api'] : ['worker', 'web']) {
                 const old = Array.from(sessions.values()).find(s => s.name === 'Tanzanite: ' + name);
                 assert(old);
                 await control(host, 'POST', `resources/${name}/restart`);
                 await verifyBreakpoint(name);
                 await waitFor(() => !sessions.has(old.id), 'old ' + name + ' shutdown');
-                assert.equal((await findRust())?.pid, api.configuration.expectedPid);
-                assert(sessions.has(api.id), 'Rust debugger disconnected on sibling restart');
+                if (api) {
+                    assert.equal((await findRust())?.pid, api.configuration.expectedPid);
+                    assert(sessions.has(api.id), 'Rust debugger disconnected on sibling restart');
+                }
             }
-
+            if (!api) {
+                await debug.stopDebugging(root);
+                await waitFor(() => sessions.size === 0 && !registered(), 'monorepo shutdown');
+                const events = fs.readFileSync(path.join(folder.uri.fsPath, 'events'), 'utf8').trim().split('\n');
+                assert.deepEqual(events, ['preinstall', 'build', 'build', 'build', 'build']);
+                console.log('Verified shared install and app breakpoints after Turbo prerequisite builds.');
+                return;
+            }
             await control(host, 'POST', 'resources/api/restart');
             await waitFor(() => !sessions.has(api.id), 'old Rust service shutdown');
             debug.addBreakpoints([breakpoints.get('api')!]);

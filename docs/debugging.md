@@ -45,6 +45,20 @@ Node.js and Python wait for the editor before running application code. A packag
 
 LLDB launches the Host and attaches to Rust services after DCP reports their PIDs. A short-lived service can finish before attach, and a breakpoint very early in Rust service startup may be missed.
 
+## Debug workspace apps
+
+With the `turbo` feature, register each server on a shared workspace. Use the package names from the individual manifests. The Host keeps one launch ID and Inspector port per running app or replica.
+
+```rust
+let frontend = host.add_turbo_workspace("frontend", "../frontend")?.install();
+frontend.add_app("web", "@demo/web")?.http_endpoint("PORT");
+frontend.add_app("admin", "@demo/admin")?.http_endpoint("PORT");
+```
+
+Set a breakpoint in each Node.js server and launch the Host in your editor. The Host matches the requested script against `npm_lifecycle_event` and the selected package against `npm_package_name` when available. For example, Turbo can run `shared#build` before `web#dev` without opening the web debugger in the shared build. A direct `add_turbo_build` task and the workspace installer run without automatic Node instrumentation. The same selection applies to existing `add_turbo_task` and `add_pnpm_script` declarations.
+
+Keep the environment variable `NODE_OPTIONS` available to the selected script. Use an explicit `passThroughEnv` entry if your Turbo configuration filters it. Prefer a separate `build` or `predev` task over chaining two Node commands in one `dev` script. The first eligible Node process within a matching script claims the Inspector. Restart the app from the Host to get a new debugger session. A watcher replacing its own children does not create a new Host launch.
+
 ## Step through Hello HTTP
 
 1. Open the repository root and install the example profiles above. Set breakpoints on `host.add_rust_app` in [the Host](../examples/hello-http/src/main.rs) and `println!("GET /")` in [the HTTP handler](../examples/hello-http/web/src/main.rs).
@@ -168,6 +182,20 @@ For the Zed multi-session adapter test, use Python 3.11+ with debugpy, Node.js, 
 ```sh
 python3 scripts/check_polyglot_dap.py --runtime rust
 python3 scripts/check_polyglot_dap.py --runtime microsoft
+```
+
+For the monorepo test, use the same JavaScript debugger and LLDB with pnpm 12 and Turbo 2.10 or later. Set `TANZANITE_TEST_TURBO` to an absolute path if Turbo is outside `PATH`. The test checks a single workspace install, two app breakpoints after shared prerequisite builds, and both app restarts.
+
+```sh
+python3 -B scripts/check_monorepo_dap.py --runtime rust
+python3 -B scripts/check_monorepo_dap.py --runtime microsoft
+```
+
+To run the same scenario in the VS Code extension test above, use a fresh profile. Generate a new fixture for each run and use its directory in place of `examples/hello-http`.
+
+```sh
+fixture=$(mktemp -d "$profile/tz-monorepo-XXXXXXXX")
+PYTHONPATH=scripts python3 -B -c 'import sys, pathlib, check_monorepo_dap as test; test.fixture(pathlib.Path(sys.argv[1]).resolve())' "$fixture"
 ```
 
 For the CLI path, run `cargo build --locked -p tanzanite-cli` and omit `--extension` from the Python commands.

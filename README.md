@@ -558,6 +558,49 @@ By default, Tanzanite uses the interpreter in the project's `.venv`. If no virtu
 
 ### Use pnpm and Turborepo in a monorepo
 
+Enable `turbo` to register a workspace and run each app as its own Host resource. Each app gets independent ports, logs, restarts and a debugger session. The Host resolves the workspace directory relative to its own working directory.
+
+```rust
+let frontend = host.add_turbo_workspace("frontend", "../frontend")?.install();
+let api = frontend.add_app("api", "@demo/api")?.http_endpoint("PORT");
+frontend.add_app("web", "@demo/web")?
+    .http_endpoint("PORT")
+    .reference(api)
+    .wait_tcp(api.get_endpoint("http"));
+```
+
+`add_app` selects the package's `dev` task. Use `frontend.add_task("web", "@demo/web", "start")?` for another task. Keep one server per call. In `turbo.json`, include `PORT` and `API_URL` in the web task's `passThroughEnv`. A shared `^build` prerequisite can stay in Turbo's task graph. The [Node debugger](docs/debugging.md#debug-workspace-apps) waits for the requested package script.
+
+To run package scripts directly, use `add_workspace` with the matching feature. For example, enable `pnpm` and select pnpm explicitly as follows.
+
+```rust
+use tanzanite::PackageManager::Pnpm;
+
+let packages = host.add_workspace("packages", "../frontend")?
+    .package_manager(Pnpm)
+    .install();
+packages.add_app("admin", "@demo/admin")?.http_endpoint("PORT");
+```
+
+The same `.package_manager(Pnpm)` override works on a Turbo workspace. It selects the installer while Turbo continues to run the task graph using the repository's Turbo configuration. For direct scripts, `add_pnpm_workspace(name, root)` is shorthand for `add_workspace(name, root)?.package_manager(Pnpm)`.
+
+| Package manager | Detection when the root `package.json` omits `packageManager` | Feature for direct scripts |
+| --- | --- | --- |
+| `Pnpm` | `pnpm-workspace.yaml` or `pnpm-lock.yaml` | `pnpm` |
+| `Yarn` | `yarn.lock` | `yarn` |
+| `Bun` | `bun.lock` or `bun.lockb` | `bun` |
+| `Npm` | `package-lock.json` or `npm-shrinkwrap.json` | `javascript` |
+
+An explicit selection takes precedence over the root `packageManager` field (for example, `"pnpm@12.18.0"`). When that field is absent, conflicting markers require an explicit selection. With no markers the default is npm. The Host uses the package manager on `PATH`. On Windows the installer expects a native `.exe`. A Turbo workspace needs only the `turbo` feature.
+
+#### Install dependencies once at the workspace root
+
+`.install()` opts into running the selected manager's `install` command before local startup. Only workspaces with registered apps or tasks participate. The first managed run installs dependencies, including a local Turbo executable on a fresh checkout. Declaring, building or publishing the Host model never runs the installer.
+
+Apps using the same canonical root share one installation. Concurrent Hosts sharing the Tanzanite cache also share a per-root lock. Subsequent starts reuse a successful install until the package manager, package manifests, lockfiles, tracked package manager settings or presence of dependency directories changes. A failed or interrupted install stops startup and is retried on the next run. Changes are checked at Host startup. To manage installation yourself, omit `.install()` and run a command such as `pnpm install --frozen-lockfile` at the root.
+
+#### Run individual pnpm commands and Turbo tasks
+
 Enable the `pnpm` and `turbo` features for this example. pnpm selects a package in a workspace and runs a command in it. For example, you can select a Python service and run it with `pnpm exec python3 server.py`. Turborepo uses the repository's task graph and cache. [pnpm filtering](https://pnpm.io/filtering), [Turborepo task configuration](https://turborepo.dev/docs/reference/configuration)
 
 | Host API | Purpose |
@@ -589,10 +632,6 @@ The standalone `build-web` task runs before both services. To let the API start 
 Workspace paths are relative to the Host working directory. Both integrations support multiple calls to `.filter()` and pass the selectors to the respective tool unchanged. pnpm requires `pnpm-workspace.yaml`, and Turbo requires `turbo.json` or `turbo.jsonc`. Add `PORT` and `API_URL` to the dev task's `passThroughEnv` so the web server receives its port and the API URL. Register each server that needs a port as its own Host resource with a package filter so you can inspect it individually with `ps` and `logs`. The PID belongs to the command the runtime launches.
 
 To register a one-off pnpm script, use `host.add_pnpm_script("lint", workspace, "lint")?.run_to_completion();`. This standalone task runs before services start. Use [startup dependencies](#health-checks-and-startup-dependencies) to run a task after a service becomes ready. If the Host defines only one-off tasks, it cleans up the session and exits after the last task finishes. [Example with a Python API and a Node.js web app](examples/monorepo/README.md)
-
-#### Install dependencies once at the workspace root
-
-On a fresh checkout, run `pnpm install --frozen-lockfile` once at the workspace root containing `pnpm-lock.yaml`. All services and subsequent `tanzanite run` sessions reuse that installation. Run the install command again at the workspace root when you add dependencies or update the lockfile.
 
 Tanzanite disables pnpm's `verifyDepsBeforeRun` for direct `pnpm run` and `pnpm exec` calls and passes the setting to Turbo builds and dev servers. This skips per-package dependency checks and prevents automatic install attempts when dependencies are out of date. If a dependency is missing, the command may fail when it tries to find a module or executable. A `pnpm install` explicitly called by a package script still runs. [pnpm dependency checks before running scripts](https://pnpm.io/settings/build#verifydepsbeforerun)
 
@@ -711,7 +750,7 @@ TANZANITE_TEST_ARCHIVE="$PWD/dist/tanzanite-aarch64-apple-darwin.tar.gz" \
 
 The package smoke test first checks that a Host configured for Rust starts without extracting DCP. It exercises both runtimes with a process-only Host, checking startup, JSON status, custom commands, logs, stdin on Unix and shutdown. It also moves the CLI to another directory and runs it again to verify that it reuses the DCP cache.
 
-With pnpm 12 and Turbo 2.10 or later, you can verify how many times dependencies are installed. The test counts actual install hook invocations in a temporary workspace while exercising direct commands, nested pnpm calls, Turbo builds, and Host restarts. The pnpm and Redis tests use the debug CLI built by Cargo by default. Set `TANZANITE_DCP_PATH` to use an installed DCP, or `TANZANITE_TEST_CLI` to test a packaged CLI instead. Turbo is resolved from `PATH` unless you supply `TANZANITE_TEST_TURBO`.
+With pnpm 12 and Turbo 2.10 or later, you can verify how many times dependencies are installed. The tests count installation hooks for direct and nested pnpm commands, Turbo builds, Host restarts and a changed package manifest. They cover both manual installation and shared `.install()` workspaces. The pnpm and Redis tests use the debug CLI built by Cargo by default. Set `TANZANITE_DCP_PATH` to use an installed DCP, or `TANZANITE_TEST_CLI` to test a packaged CLI instead. Turbo is resolved from `PATH` unless you supply `TANZANITE_TEST_TURBO`.
 
 ```sh
 TANZANITE_DCP_PATH=/absolute/path/to/dcp TANZANITE_TEST_TURBO=/absolute/path/to/turbo \

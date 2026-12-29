@@ -23,8 +23,8 @@ use crate::host::control::{router, Action, Api, Controls, Registration};
 use crate::host::dashboard::Dashboard;
 use crate::host::discovery::Discovery;
 use crate::host::observe::{kind, terminal, Observation};
-use crate::host::parameters::Parameters;
 use crate::host::telemetry::Collector;
+use crate::host::Parameters;
 use crate::service_name;
 use crate::Application;
 
@@ -85,7 +85,7 @@ async fn run_session(
     let mut model = tokio::select! {
         biased;
         _ = stop.cancelled() => return Ok(()),
-        result = prepare(app, &current) => result?,
+        result = prepare(app, &current, &parameters) => result?,
     };
 
     let certificates = crate::host::certificates::provision(&mut model)?;
@@ -265,7 +265,7 @@ async fn shutdown_hooks(
     .context("shutdown hook deadline exceeded")?
 }
 
-async fn prepare(app: Application, current: &Path) -> Result<AppModel> {
+async fn prepare(app: Application, current: &Path, _parameters: &Parameters) -> Result<AppModel> {
     let Application {
         mut model,
         mut preparations,
@@ -285,6 +285,14 @@ async fn prepare(app: Application, current: &Path) -> Result<AppModel> {
                 .any(|p| p.name == reference.resource)
         });
     }
+    #[cfg(any(
+        feature = "turbo",
+        feature = "pnpm",
+        feature = "javascript",
+        feature = "bun",
+        feature = "yarn"
+    ))]
+    app.workspaces.prepare(&mut model, _parameters).await?;
     let jobs = model.resources.iter_mut().filter_map(|resource| {
         let ResourceKindSpec::Process { program, cwd, .. } = &mut resource.kind else {
             return None;
@@ -983,9 +991,13 @@ mod tests {
             .cwd(executable.parent().unwrap())
             .arg("--serve")
             .http_endpoint("PORT");
-        let model = prepare(app.build().unwrap(), &std::env::current_dir().unwrap())
-            .await
-            .unwrap();
+        let model = prepare(
+            app.build().unwrap(),
+            &std::env::current_dir().unwrap(),
+            &Parameters::default(),
+        )
+        .await
+        .unwrap();
         let spec = &model.resources[0];
         let ResourceKindSpec::Process { program, args, .. } = &spec.kind else {
             panic!("expected process")

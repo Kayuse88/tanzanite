@@ -171,7 +171,7 @@ fn platform_package() -> Option<String> {
     Some(format!("{os}-{arch}"))
 }
 
-fn local_binary(modules: &Path) -> Option<PathBuf> {
+pub(super) fn local_binary(modules: &Path) -> Option<PathBuf> {
     let bin = modules.join(".bin").join(TURBO);
     if executable_file(&bin) {
         return Some(bin);
@@ -208,11 +208,24 @@ impl ResourceBuilder {
         workspace: impl Into<TurboWorkspace>,
         task: impl Into<String>,
     ) -> Result<Resource<'_, Process>> {
-        let name = name.into();
-        let (program, cwd, args) = workspace.into().command(&name, task.into())?;
+        Ok(self
+            .turbo_process(name.into(), workspace.into(), task.into())?
+            .debug_language("javascript"))
+    }
+
+    fn turbo_process(
+        &self,
+        name: String,
+        workspace: TurboWorkspace,
+        task: String,
+    ) -> Result<Resource<'_, Process>> {
+        let automatic = workspace.executable.is_none();
+        let (program, cwd, args) = workspace.command(&name, task)?;
+        if automatic {
+            self.draft().workspaces.local_turbo.insert(name.clone());
+        }
         let resource = self
             .add_process(name, program)
-            .debug_language("javascript")
             .env_style(crate::EnvStyle::Portable);
         // This exact lowercase spelling is on Turbo's strict-mode passthrough list.
         resource
@@ -237,7 +250,7 @@ impl ResourceBuilder {
         task: impl Into<String>,
     ) -> Result<Resource<'_, Process>> {
         Ok(self
-            .add_turbo_task(name, workspace, task)?
+            .turbo_process(name.into(), workspace.into(), task.into())?
             .run_to_completion())
     }
 }

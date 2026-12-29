@@ -4,8 +4,9 @@ use tanzanite::{Host, PnpmWorkspace, TurboWorkspace};
 #[tokio::main]
 async fn main() -> Result<()> {
     let host = Host::new();
+    let frontend = host.add_turbo_workspace("frontend", "..")?.install();
     let web = TurboWorkspace::new("..").filter("@tanzanite/web");
-    host.add_turbo_build("build-web", web.clone(), "build")?;
+    host.add_turbo_build("build-web", web, "build")?;
 
     let python = if cfg!(windows) {
         "python.exe"
@@ -20,7 +21,8 @@ async fn main() -> Result<()> {
         )?
         .arg("server.py")
         .http_endpoint("PORT");
-    host.add_turbo_task("web", web, "dev")?
+    frontend
+        .add_app("web", "@tanzanite/web")?
         .http_endpoint("PORT")
         .reference(api)
         .wait_tcp(api.get_endpoint("http"));

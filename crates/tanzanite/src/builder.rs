@@ -27,6 +27,14 @@ pub struct ResourceBuilder {
 pub(crate) struct AppDraft {
     pub(crate) model: AppModel,
     pub(crate) preparations: BTreeMap<String, ProcessPreparation>,
+    #[cfg(any(
+        feature = "turbo",
+        feature = "pnpm",
+        feature = "javascript",
+        feature = "bun",
+        feature = "yarn"
+    ))]
+    pub(crate) workspaces: crate::integrations::workspace::Workspaces,
     // Keep integration hints out of the public model and out of workload environments.
     #[cfg(feature = "host")]
     pub(crate) debug_languages: BTreeMap<String, &'static str>,
@@ -43,7 +51,7 @@ impl ResourceBuilder {
         Self::default()
     }
 
-    fn draft(&self) -> MutexGuard<'_, AppDraft> {
+    pub(crate) fn draft(&self) -> MutexGuard<'_, AppDraft> {
         self.draft.lock().expect("resource builder lock poisoned")
     }
 

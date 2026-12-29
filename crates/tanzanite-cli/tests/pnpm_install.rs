@@ -30,7 +30,10 @@ fn write_workspace(root: &Path, pnpm_version: &str) -> Result<()> {
         root,
         json!({
             "name": "fixture", "private": true, "packageManager": format!("pnpm@{pnpm_version}"),
-            "scripts": { "preinstall": "node record.cjs installs install" }
+            "scripts": {
+                "preinstall": "node record.cjs installs install",
+                "probe": "node record.cjs runs root"
+            }
         }),
     )?;
     write_package(
@@ -104,6 +107,16 @@ fn log_lines(root: &Path, name: &str) -> Result<Vec<String>> {
 #[tokio::test]
 #[ignore = "requires pnpm 12, Turbo 2.10+, Node.js and a local runtime"]
 async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
+    run_fixture(false).await
+}
+
+#[tokio::test]
+#[ignore = "requires pnpm 12, Turbo 2.10+, Node.js and a local runtime"]
+async fn workspaces_share_install_until_a_package_changes() -> Result<()> {
+    run_fixture(true).await
+}
+
+async fn run_fixture(managed: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let base = temp.path();
     let workspace = base.join("workspace");
@@ -132,6 +145,7 @@ async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
             .env("TANZANITE_DASHBOARD_OPEN", "0")
             .env("TANZANITE_CACHE_DIR", base.join("cache"))
             .env("PNPM_CONFIG_STORE_DIR", base.join("store"))
+            .env("PNPM_CONFIG_OFFLINE", "true")
             .env("PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN", "install")
             .env("TURBO_TELEMETRY_DISABLED", "1");
         #[cfg(unix)]
@@ -155,6 +169,16 @@ async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
     )
     .await?;
 
+    write_host(&host)?;
+    support::checked(
+        command(&cargo, &host).args(["build", "--quiet"]),
+        Duration::from_secs(600),
+    )
+    .await?;
+    if managed {
+        return check_managed(&workspace, || command(&cli, &workspace)).await;
+    }
+
     // Demonstrate that the install hook detects an actual auto-install from plain pnpm.
     write_workspace(&control, version.trim())?;
     fs::copy(
@@ -168,12 +192,6 @@ async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
     .await?;
     assert_eq!(log_lines(&control, "installs")?, ["install"]);
 
-    write_host(&host)?;
-    support::checked(
-        command(&cargo, &host).args(["build", "--quiet"]),
-        Duration::from_secs(600),
-    )
-    .await?;
     let steps = ["direct", "exec", "lib", "nested"];
     for attempt in 1..=2 {
         support::checked(command(&cli, &workspace).arg("run"), COMMAND_TIMEOUT).await?;
@@ -198,5 +216,61 @@ async fn pnpm_and_turbo_reuse_one_workspace_install() -> Result<()> {
     support::checked(command(&cli, &workspace).arg("run"), COMMAND_TIMEOUT).await?;
     assert_eq!(log_lines(&workspace, "installs")?, ["install"]);
     assert_eq!(log_lines(&workspace, "runs")?, steps.repeat(3));
+    Ok(())
+}
+
+async fn check_managed(workspace: &Path, cli: impl Fn() -> Command) -> Result<()> {
+    // Materialize a local runner only during installation. A successful first
+    // run must rediscover it, even if a global Turbo is also on PATH.
+    #[cfg(unix)]
+    {
+        let script = workspace.join("record.cjs");
+        let mut source = fs::read_to_string(&script)?;
+        source.push_str(
+            r##"if (action === "install") {
+    const fs = require("node:fs");
+    fs.mkdirSync("node_modules/.bin", { recursive: true });
+    fs.writeFileSync("node_modules/.bin/turbo",
+        '#!/bin/sh\necho local >> runners\nexec "${TANZANITE_TEST_TURBO:-turbo}" "$@"\n',
+        { mode: 0o755 });
+}
+"##,
+        );
+        fs::write(script, source)?;
+    }
+    let link = workspace.join("packages/app/node_modules/@fixture/lib");
+    assert!(!link.exists());
+    for (index, installs) in [1, 1, 2].into_iter().enumerate() {
+        if index == 2 {
+            let app = workspace.join("packages/app");
+            let mut manifest: Value = serde_json::from_slice(&fs::read(app.join("package.json"))?)?;
+            manifest["scripts"]["lint"] = json!("node --check ../../record.cjs");
+            write_package(&app, manifest)?;
+        }
+        support::checked(
+            cli()
+                .env("TANZANITE_TEST_INSTALL", "1")
+                // Count every invocation, even if pnpm would normally skip
+                // lifecycle scripts for a repeat install on an unchanged lock.
+                .env("PNPM_CONFIG_OPTIMISTIC_REPEAT_INSTALL", "false")
+                .arg("run"),
+            COMMAND_TIMEOUT,
+        )
+        .await?;
+        assert!(link.exists());
+        assert_eq!(
+            log_lines(workspace, "installs")?,
+            ["install"].repeat(installs)
+        );
+        assert_eq!(
+            log_lines(workspace, "runs")?,
+            ["root", "direct", "lib", "nested"].repeat(index + 1)
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            log_lines(workspace, "runners")?,
+            ["local"].repeat(index + 1)
+        );
+    }
     Ok(())
 }

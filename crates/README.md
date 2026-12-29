@@ -168,7 +168,7 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | `http` | Rust HTTP client for service discovery |
 | `testing` | `tanzanite::testing::TestApp` for isolated integration tests. Enables `host`. |
 
-When upgrading, replace `frontend`, `databases` or `full` with the features your project uses. For example, a Host that runs pnpm and Turborepo needs `features = ["pnpm", "turbo"]`. Add `javascript` explicitly if you also call `add_node_app` or `add_javascript_app`.
+When upgrading, replace `frontend`, `databases` or `full` with the features your project uses. For example, a Host that runs direct pnpm commands alongside Turborepo needs `features = ["pnpm", "turbo"]`. The `turbo` feature alone supports `host.add_turbo_workspace("frontend", "../frontend")?.install()` and detects the installer from the root `package.json` or workspace files. Add `javascript` explicitly if you also call `add_node_app` or `add_javascript_app`.
 
 Install `tanzanite-cli` for the `tanzanite` command. Use `tanzanite add testing` to enable the `testing` feature on `tanzanite` under `[dev-dependencies]`. See [in-process integration tests](https://github.com/Kayuse88/tanzanite/blob/main/docs/services.md#write-integration-tests) for setup and migration.
 

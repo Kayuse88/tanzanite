@@ -82,6 +82,10 @@ print(item)  # BREAK
 time.sleep(240)
 """),
     }
+    return write_sources(root, sources)
+
+
+def write_sources(root, sources):
     breakpoints = {}
     for name, (file, code) in sources.items():
         path = root / file
@@ -199,8 +203,9 @@ def restart(sessions, runtime, resource):
         assert 200 <= response.status < 300, (response.status, response.read())
 
 
-async def exercise(root, runtime, cmd):
-    sources = fixture(root)
+async def exercise(root, runtime, cmd, sources=None):
+    if sources is None:
+        sources = fixture(root)
     sessions = root / "run/sessions"
     env = dict(os.environ, TANZANITE_RUNTIME_DIR=str(root / "run"))
     if "CARGO_TARGET_DIR" in env:
@@ -234,7 +239,9 @@ async def exercise(root, runtime, cmd):
                     assert name not in hits, f"duplicate breakpoint in {name}"
                     hits[name] = instance
                     missing.remove(name)
-                for resource in ("worker", "web", "api"):
+                for resource in reversed(sources):
+                    if resource == "host":
+                        continue
                     missing = {f"restarted {resource}"}
                     print(f"Restarting {resource}", flush=True)
                     await asyncio.to_thread(restart, sessions, runtime, resource)

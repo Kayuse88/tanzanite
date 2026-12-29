@@ -182,12 +182,20 @@ impl DebugSession {
                     eprintln!("Tanzanite: keeping explicit inspector settings for '{instance}'");
                     return Ok(program);
                 }
+                let target = node_script(args);
                 let preload = if args.first().is_some_and(|arg| arg == "--") {
                     "entry.cjs"
+                } else if target.is_some() {
+                    "script.cjs"
                 } else {
                     "runner.cjs"
                 };
                 let (dir, file) = bootstrap(preload, include_str!("debug/node.cjs"))?;
+                // Turbo's strict mode filters arbitrary environment variables.
+                // Keep the target beside the per-launch preload instead.
+                if let Some(target) = target {
+                    fs::write(dir.path().join("target.json"), serde_json::to_vec(&target)?)?;
+                }
                 let value = format!("--require={} {options}", serde_json::to_string(&file)?);
                 if let Some(i) = existing {
                     vars[i].1 = value;
@@ -221,6 +229,48 @@ impl DebugSession {
         );
         Ok(program)
     }
+}
+
+#[derive(Serialize)]
+struct NodeScript<'a> {
+    task: &'a str,
+    package: Option<&'a str>,
+}
+
+/// Read only the command prefix emitted by the typed integrations. User
+/// arguments after the task or Turbo's separator belong to the application.
+fn node_script(args: &[String]) -> Option<NodeScript<'_>> {
+    let mut args = args.iter().map(String::as_str).peekable();
+    let mut filters = Vec::new();
+    loop {
+        match args.next()? {
+            "run" => break,
+            "workspace" => {
+                args.next_if_eq(&"--");
+                filters.push(args.next()?);
+            }
+            "--filter" | "--workspace" => filters.push(args.next()?),
+            "--fail-if-no-match" => (),
+            arg => filters.push(
+                arg.strip_prefix("--filter=")
+                    .or_else(|| arg.strip_prefix("--workspace="))?,
+            ),
+        }
+    }
+    args.next_if_eq(&"--");
+    let task = args.next()?;
+    if args.next_if_eq(&"--ui=stream").is_some() {
+        // Turbo puts selectors after the task, ahead of its argument separator.
+        filters.extend(
+            args.take_while(|arg| *arg != "--")
+                .filter_map(|a| a.strip_prefix("--filter=")),
+        );
+    }
+    let package = match filters.as_slice() {
+        [filter] => Some(*filter),
+        _ => None,
+    };
+    Some(NodeScript { task, package })
 }
 
 fn bootstrap(name: &str, source: &str) -> Result<(TempDir, String)> {
@@ -325,6 +375,112 @@ mod tests {
         assert!(session.connection("job-1", 123).is_none());
         fs::write(start("job-1")?, "52433")?;
         assert_ne!(old.id, session.connection("job-1", 123).unwrap().id);
+        Ok(())
+    }
+
+    #[test]
+    fn script_scope_excludes_launchers_and_user_arguments() {
+        let check = |args: &[&str], expected| {
+            let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+            assert_eq!(serde_json::to_value(node_script(&args)).unwrap(), expected);
+        };
+        let dev = json!({"task":"dev","package":"@sample/web"});
+        check(
+            &[
+                "run",
+                "dev",
+                "--ui=stream",
+                "--log-order=stream",
+                "--filter=@sample/web",
+                "--",
+                "--filter=other",
+            ],
+            dev.clone(),
+        );
+        check(
+            &[
+                "--filter=@sample/web",
+                "--fail-if-no-match",
+                "run",
+                "dev",
+                "--filter=other",
+            ],
+            dev.clone(),
+        );
+        check(&["--workspace=@sample/web", "run", "dev"], dev.clone());
+        check(&["workspace", "--", "@sample/web", "run", "--", "dev"], dev);
+        check(
+            &["--filter=a", "--filter=b", "run", "serve"],
+            json!({"task":"serve","package":null}),
+        );
+        check(&["exec", "node", "run", "dev"], json!(null));
+        check(&["--", "run", "dev"], json!(null));
+        check(&["--run=dev", "--", "run", "serve"], json!(null));
+    }
+
+    #[test]
+    #[ignore = "requires Node.js"]
+    fn only_selected_script_claims_the_node_debugger() -> Result<()> {
+        let session = editor();
+        let mut args = vec![
+            "run".into(),
+            "dev".into(),
+            "--ui=stream".into(),
+            "--filter=@sample/web".into(),
+            "--".into(),
+        ];
+        let mut env = vec![];
+        session.prepare(
+            "javascript",
+            "web",
+            "custom-turbo".into(),
+            &mut args,
+            &mut env,
+        )?;
+        let preload = env[0]
+            .1
+            .strip_prefix("--require=")
+            .unwrap()
+            .strip_suffix(" --trace-warnings")
+            .unwrap();
+        let preload: String = serde_json::from_str(preload)?;
+        let test = r#"
+            const inspector = require('node:inspector');
+            const assert = require('node:assert/strict');
+            const preload = process.argv[1];
+            let listening = false;
+            inspector.open = () => listening = true;
+            inspector.url = () => listening ? 'ws://127.0.0.1:52433/' : undefined;
+            inspector.waitForDebugger = () => {};
+            const original = process.env.NODE_OPTIONS = process.env.TEST_OPTIONS;
+            function start(entry, name, event) {
+                process.argv[1] = entry;
+                process.env.npm_package_name = name;
+                process.env.npm_lifecycle_event = event;
+                delete require.cache[preload];
+                require(preload);
+            }
+            start('pnpm.cjs', '@sample/web', 'dev');
+            start('npm', '@sample/web', 'dev');
+            start('npx', '@sample/web', 'dev');
+            start('build.js', '@sample/shared', 'build');
+            start('dev.js', '@sample/shared', 'dev');
+            start('build.js', '@sample/web', 'build');
+            start('setup.js', '@sample/web', 'predev');
+            assert.equal(listening, false);
+            assert.equal(process.env.NODE_OPTIONS, original);
+            start('app.js', '@sample/web', 'dev');
+            assert.equal(listening, true);
+            assert.equal(process.env.NODE_OPTIONS, '--trace-warnings');
+        "#;
+        let status = std::process::Command::new("node")
+            .env_remove("NODE_OPTIONS")
+            .env("TEST_OPTIONS", &env[0].1)
+            .args(["-e", test, &preload])
+            .current_dir(tempfile::tempdir()?.path())
+            .status()?;
+        assert!(status.success());
+        assert_eq!(session.connection("web", 42).unwrap().port, Some(52433));
         Ok(())
     }
 
