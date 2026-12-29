@@ -1,5 +1,98 @@
 use anyhow::{ensure, Result};
-use tanzanite::{testing::TestApp, Host};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+use tanzanite::{testing::TestApp, Host, ResourceEvent};
+
+#[tokio::test]
+#[ignore = "requires Docker and redis:7"]
+async fn container_task_waits_for_health_and_completes_once_before_its_consumer() -> Result<()> {
+    let host = Host::new();
+    // A standalone task runs before services, but still gets its OTLP tunnel.
+    host.add_container("prepare", "redis:7")
+        .otel()
+        .entrypoint("sh")
+        .args(["-ec", r#"test -n "$OTEL_EXPORTER_OTLP_ENDPOINT""#])
+        .run_to_completion();
+    let cache = host
+        .add_container("cache", "redis:7")
+        .endpoint("redis", 6379)
+        .tcp_health_check("redis");
+    let completed = Arc::new(AtomicUsize::new(0));
+    let count = completed.clone();
+    let seed = host
+        .add_container("seed", "redis:7")
+        .entrypoint("sh")
+        .args([
+            "-ec",
+            r#"test "$(redis-cli -h "$CACHE_HOST" ping)" = PONG; echo seeded"#,
+        ])
+        .env("CACHE_HOST", cache.get_endpoint("redis").host())
+        .wait(cache)
+        .run_to_completion()
+        .on(ResourceEvent::Completed, move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        });
+    let count = completed.clone();
+    host.add_container("consumer", "redis:7")
+        .entrypoint("sleep")
+        .arg("180")
+        .wait_completion(seed)
+        .on(ResourceEvent::Starting, move |_| {
+            let runs = count.load(Ordering::SeqCst);
+            async move {
+                ensure!(runs == 1, "seed must have completed exactly once");
+                Ok(())
+            }
+        });
+
+    let app = TestApp::start(host).await?;
+    let result = async {
+        ensure!(app.status("seed")?.kind == "task");
+        ensure!(app.logs("seed", "stdout").await?.contains("seeded"));
+        app.restart_resource("consumer").await?;
+        ensure!(completed.load(Ordering::SeqCst) == 1);
+        Ok(())
+    }
+    .await;
+    app.shutdown().await?;
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires Docker and redis:7"]
+async fn failed_container_task_aborts_startup_before_the_dependent_process() -> Result<()> {
+    let host = Host::new();
+    let migrate = host
+        .add_container("migrate", "redis:7")
+        .entrypoint("sh")
+        .args(["-c", "echo migration-failed >&2; exit 17"])
+        .run_to_completion();
+    let launches = Arc::new(AtomicUsize::new(0));
+    let count = launches.clone();
+    host.add_process("api", "rustc")
+        .arg("--version")
+        .wait_completion(migrate)
+        .on(ResourceEvent::Starting, move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        });
+    let error = match TestApp::start(host).await {
+        Err(error) => format!("{error:#}"),
+        Ok(app) => {
+            app.shutdown().await?;
+            anyhow::bail!("a failed migration must abort startup");
+        }
+    };
+    ensure!(
+        error.contains("migrate") && error.contains("exit code 17"),
+        "{error}"
+    );
+    ensure!(launches.load(Ordering::SeqCst) == 0);
+    Ok(())
+}
 
 #[cfg(any(feature = "redis", feature = "postgres", feature = "mysql"))]
 mod data_services {

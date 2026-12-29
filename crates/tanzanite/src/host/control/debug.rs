@@ -46,7 +46,8 @@ pub(super) async fn targets(State(api): State<Api>) -> Result<impl IntoResponse,
     // replica can be running while a sibling is still starting or has failed.
     let views = api.snapshot().map_err(|(status, _)| status)?;
     for (spec, view) in api.model.resources.iter().zip(views) {
-        if !matches!(view.status.kind.as_str(), "process" | "task") {
+        // A task can also be a container, whose PID isn't a local attach target.
+        if !matches!(spec.kind, crate::ResourceKindSpec::Process { .. }) {
             continue;
         }
         let resource = view.status.name;
@@ -133,6 +134,7 @@ mod tests {
             .env("TOKEN", "private-token");
         host.add_process("host", "migrate").run_to_completion();
         host.add_container("db", "postgres");
+        host.add_container("seed", "seed").run_to_completion();
         let model = Arc::new(host.build().unwrap().model);
         let mut parameters = Parameters::default();
         parameters.redactor = Redactor::new(["secret".into()]);
@@ -168,6 +170,7 @@ mod tests {
         update(0, "web-3", "Running", 0);
         update(1, "host", "Running", 125);
         update(2, "db", "Running", 126);
+        update(3, "seed", "Running", 128);
         let app = router(api.clone(), "control-token");
         let request = |token| {
             app.clone().oneshot(

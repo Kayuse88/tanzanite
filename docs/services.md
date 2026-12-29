@@ -254,7 +254,8 @@ tanzanite command worker report
 tanzanite restart worker
 ```
 
-- `explicit_start()` leaves a service stopped until a Start request. Dependent resources wait without consuming their startup timeout. Independent services proceed. `wait_start()` requires every instance to be running. `wait()` also checks health and published endpoints. `wait_completion()` applies to one-off tasks.
+- `explicit_start()` leaves a service stopped until a Start request. Dependent resources wait without consuming their startup timeout. Independent services proceed. `wait_start()` requires every instance to be running. `wait()` also checks health and published endpoints.
+- Mark a process or session container with `run_to_completion()` to run it once. A dependent with `wait_completion(task)` starts only after the task exits with code 0. See the [container migration example](../README.md#health-checks-and-startup-dependencies).
 - The runtime assigns a single published address per endpoint and balances connections across instances. Replicated processes need dynamic port variables. Use `TANZANITE_REPLICA_INDEX` (zero based) or `TANZANITE_INSTANCE_NAME` (e.g. `worker-1`) to identify a replica. The Host runs the health probes against all instances. Group logs label each line with the instance name. Use `tanzanite logs worker-1` for an individual stream. Stop, Start and Restart apply to the group. Built-in data stores, persistent containers and startup tasks cannot be replicated.
 - A failed check enters `Checking` for the configured retry count. Only a successful set of checks allows dependent workloads to start.
 - Register hooks for `Starting`, `Started`, `Ready`, `Stopping`, `Stopped` or `Completed`. The Host invokes them in declaration order per logical resource. `Completed` follows a successful startup task. Shutdown detaches persistent containers. Callbacks should finish within the resource timeout.

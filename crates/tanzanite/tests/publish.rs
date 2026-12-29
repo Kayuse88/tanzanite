@@ -160,6 +160,71 @@ fn publish_args_reject_nul_characters() {
     assert!(host.build().unwrap_err().to_string().contains("NUL"));
 }
 
+#[test]
+fn container_migration_waits_for_health_and_gates_only_its_dependents() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let db = host
+        .add_container("db", "postgres:17")
+        .endpoint("sql", 5432)
+        .tcp_health_check("sql");
+    let migrate = host
+        .add_container("migrate", "example/migrations")
+        .entrypoint("migrate")
+        .arg("up")
+        .wait(db)
+        .run_to_completion();
+    host.add_container("api", "example/api")
+        .wait_completion(migrate);
+    host.add_container("web", "example/web");
+
+    let yaml = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    let services = &doc["services"];
+    let migration = &services["migrate"];
+    assert_eq!(migration["entrypoint"][0], "migrate");
+    assert_eq!(migration["command"][0], "up");
+    assert_eq!(migration["restart"], "no");
+    assert_eq!(
+        migration["depends_on"]["db"]["condition"],
+        "service_healthy"
+    );
+    assert_eq!(
+        services["api"]["depends_on"]["migrate"]["condition"],
+        "service_completed_successfully"
+    );
+    assert!(services["web"].get("depends_on").is_none());
+    Ok(())
+}
+
+#[test]
+fn standalone_container_tasks_run_in_order_before_services() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("Dockerfile"), "FROM scratch\n")?;
+    let host = Host::new();
+    host.add_container("init", "example/init")
+        .run_to_completion();
+    host.add_dockerfile("setup", dir.path()).run_to_completion();
+    host.add_process("api", "server")
+        .publish_image("example/api");
+
+    let yaml = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    let services = &doc["services"];
+    assert!(services["init"].get("depends_on").is_none());
+    assert_eq!(services["init"]["restart"], "no");
+    assert_eq!(services["setup"]["restart"], "no");
+    assert_eq!(
+        services["setup"]["depends_on"]["init"]["condition"],
+        "service_completed_successfully"
+    );
+    assert_eq!(
+        services["api"]["depends_on"]["setup"]["condition"],
+        "service_completed_successfully"
+    );
+    Ok(())
+}
+
 #[cfg(all(feature = "postgres", feature = "redis"))]
 #[test]
 fn compose_exports_symbolic_inputs_and_database_dependencies() -> Result<()> {

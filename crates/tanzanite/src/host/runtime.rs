@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::host::backend::Session;
-use crate::host::dcp::{ContainerRequest, DcpStartCancelled, Kind};
+use crate::host::dcp::{ContainerRequest, DcpStartCancelled};
 use crate::{
     AppModel, HealthStatus, ResourceContext, ResourceEvent, ResourceKindSpec, ResourceLifecycle,
     ResourceSpec, ResourceStatus, SessionDescriptor,
@@ -392,11 +392,6 @@ async fn run_resources(
         .resources
         .iter()
         .partition(|r| model.is_pre_start_task(r));
-    for task in pre_start {
-        launch_one(task, api, current, None, &discovery)
-            .await
-            .with_context(|| format!("running startup task '{}'", task.name))?;
-    }
     let services = model
         .resources
         .iter()
@@ -415,6 +410,13 @@ async fn run_resources(
     .await
     .context("timed out preparing the container network and tunnels")??;
     let discovery = &discovery;
+    // Standalone container tasks may need the OTLP tunnel too. Only addresses
+    // and network routes are provisioned above, no service workload has started.
+    for task in pre_start {
+        launch_one(task, api, current, None, discovery)
+            .await
+            .with_context(|| format!("running startup task '{}'", task.name))?;
+    }
     // A task with dependencies participates in the same graph as services.
     // Keep the probes alive during startup, normal operation and restarts.
     let _checks = crate::host::health::start(model, observed, api.ca.as_deref(), &api.parameters)?;
@@ -837,14 +839,14 @@ async fn launch_one(
     }
     if spec.lifecycle == ResourceLifecycle::StartupTask {
         let result = loop {
-            match observed.task_finished(&spec.name) {
+            match observed.task_finished(spec) {
                 Ok(false) => observed.change_or_tick().await,
                 result => break result,
             }
         };
         // The runtime removes console logs during cleanup, including on a build-only run.
         for source in ["stdout", "stderr"] {
-            if let Err(error) = print_task_output(api, &spec.name, source).await {
+            if let Err(error) = print_task_output(api, spec, source).await {
                 eprintln!(
                     "Reading {} {source}: {:#}",
                     spec.name,
@@ -881,10 +883,10 @@ async fn launch_one(
     }
 }
 
-async fn print_task_output(api: &Api, name: &str, source: &str) -> Result<()> {
+async fn print_task_output(api: &Api, spec: &ResourceSpec, source: &str) -> Result<()> {
     let mut output = api
         .client
-        .log(Kind::Executable, name, source, false)
+        .log(kind(spec), &spec.name, source, false)
         .await?;
     let mut stderr = tokio::io::stderr();
     while let Some(chunk) = output.try_next().await? {
@@ -988,9 +990,8 @@ mod tests {
         app.add_process("api", "run")
             .wait_completion("a")
             .wait_completion("b");
-        for name in ["a", "b"] {
-            app.add_process(name, "build").run_to_completion();
-        }
+        app.add_container("a", "migrate").run_to_completion();
+        app.add_process("b", "build").run_to_completion();
         let app = app.build().unwrap();
         let observed = Observation::default();
         let api = &app.model().resources[0];

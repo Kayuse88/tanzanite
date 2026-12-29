@@ -351,13 +351,6 @@ impl Resource<'_, Process> {
         self
     }
 
-    /// Run once and stop startup on a nonzero exit. Tasks without incoming or
-    /// outgoing waits or service references run in order before services start.
-    /// Other tasks can run after services become ready, for example to migrate a DB.
-    pub fn run_to_completion(self) -> Self {
-        self.update(|spec| spec.lifecycle = ResourceLifecycle::StartupTask)
-    }
-
     /// Publish a TCP endpoint and inject the chosen backend listening port into the process.
     /// Equivalent to `.endpoint(name, port_env)` with a string target.
     pub fn listen_tcp(self, name: impl Into<String>, port_env: impl Into<String>) -> Self {
@@ -711,6 +704,14 @@ impl<K> Resource<'_, K> {
         self.update(|spec| spec.connection_string = Some(value))
     }
 
+    /// Run this process or session container once and require a successful exit.
+    /// Standalone tasks run in declaration order before services start. A task
+    /// with dependencies can run after services become ready, for example to
+    /// migrate a database. Use [`Self::wait_completion`] on its dependents.
+    pub fn run_to_completion(self) -> Self {
+        self.update(|spec| spec.lifecycle = ResourceLifecycle::StartupTask)
+    }
+
     /// Wait for a specific backend port to accept TCP connections.
     pub fn wait_tcp(self, endpoint: EndpointRef) -> Self {
         self.update(|spec| spec.wait_for.push(endpoint))
@@ -723,15 +724,15 @@ impl<K> Resource<'_, K> {
         self.update(|spec| spec.wait_for_ready.push(service))
     }
 
-    /// Wait until a process marked with [`Resource::run_to_completion`] exits successfully.
+    /// Wait until a process or container marked with [`Self::run_to_completion`] exits successfully.
     ///
     /// ```
     /// use tanzanite::ResourceBuilder;
     ///
     /// let app = ResourceBuilder::new();
-    /// let db = app.add_process("db", "database")
+    /// let db = app.add_container("db", "postgres:17")
     ///     .endpoint("sql", 5432).tcp_health_check("sql");
-    /// let migrate = app.add_process("migrate", "migrate")
+    /// let migrate = app.add_container("migrate", "example/migrate:1")
     ///     .env("DB_ADDR", db.get_endpoint("sql").address()).wait(db)
     ///     .run_to_completion();
     /// app.add_process("api", "api").wait_completion(migrate);

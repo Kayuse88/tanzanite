@@ -332,12 +332,13 @@ impl Observation {
         Ok(status)
     }
 
-    pub(crate) fn task_finished(&self, name: &str) -> Result<bool> {
+    pub(crate) fn task_finished(&self, spec: &ResourceSpec) -> Result<bool> {
         let objects = self.objects.read().unwrap();
         let object = objects
-            .get(&Kind::Executable)
-            .and_then(|items| items.get(name));
+            .get(&kind(spec))
+            .and_then(|items| items.get(&spec.name));
         match object {
+            Some(object) if object["spec"]["stop"] == true => bail!("task was stopped"),
             Some(object) => task_finished(&object["status"]),
             None => Ok(false),
         }
@@ -359,8 +360,7 @@ fn task_finished(status: &Value) -> Result<bool> {
     let state = status["state"].as_str().unwrap_or("");
     match state.to_ascii_lowercase().as_str() {
         "finished" | "exited" if status["exitCode"].as_i64() == Some(0) => Ok(true),
-        "finished" | "exited" | "failed" | "failedtostart" | "terminated" | "notfound"
-        | "unknown" => {
+        _ if terminal(state) => {
             let code = status["exitCode"]
                 .as_i64()
                 .map_or_else(|| "unavailable".to_owned(), |v| v.to_string());
@@ -480,6 +480,45 @@ mod tests {
             assert_eq!(status.state, expected);
             assert_eq!(status.message.is_none(), expected == "Stopped");
         }
+    }
+
+    #[test]
+    fn container_tasks_observe_their_own_exit_and_reject_stops() {
+        let host = crate::Host::new();
+        host.add_container("init", "example/init")
+            .run_to_completion();
+        let spec = &host.model().resources[0];
+        let observed = Observation::default();
+        let update = |kind, state, code, stop| {
+            observed.update_local(
+                kind,
+                &spec.name,
+                Some(json!({
+                    "metadata": {"name": spec.name},
+                    "spec": {"stop": stop},
+                    "status": {"state": state, "exitCode": code}
+                })),
+                &[],
+            );
+        };
+        update(Kind::Executable, "Finished", 0, false);
+        assert!(!observed.task_finished(spec).unwrap());
+        update(Kind::Container, "Running", 0, false);
+        assert!(!observed.task_finished(spec).unwrap());
+        for state in ["Exited", "Finished"] {
+            update(Kind::Container, state, 0, false);
+            assert!(observed.task_finished(spec).unwrap());
+            update(Kind::Container, state, 17, false);
+            assert!(observed
+                .task_finished(spec)
+                .unwrap_err()
+                .to_string()
+                .contains("exit code 17"));
+        }
+        update(Kind::Container, "Exited", 0, true);
+        assert!(observed.task_finished(spec).is_err());
+        update(Kind::Container, "Stopped", 0, false);
+        assert!(observed.task_finished(spec).is_err());
     }
 
     #[test]

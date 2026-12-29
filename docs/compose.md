@@ -72,6 +72,7 @@ If an existing image relied on a launcher supplied by an integration, move that 
 | `wait_start` | `service_started` |
 | `wait` | `service_healthy` with a probe, otherwise `service_started` |
 | `wait_tcp` | `service_healthy` with a target port probe or an explicit image health command |
+| `run_to_completion()` on a process or container | `restart: "no"` |
 | `wait_completion` | `service_completed_successfully` |
 | `explicit_start` and its transitive dependents | `manual` profile |
 | `replicas(n)` | `deploy.replicas` |

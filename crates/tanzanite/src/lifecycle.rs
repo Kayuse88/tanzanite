@@ -156,6 +156,10 @@ impl ResourceSpec {
         ensure!(self.replicas > 0, "replicas must be positive on '{name}'");
         if self.lifecycle == ResourceLifecycle::StartupTask {
             ensure!(
+                !self.is_persistent_container(),
+                "container startup task '{name}' requires ContainerLifetime::Session"
+            );
+            ensure!(
                 self.replicas == 1 && !self.explicit_start && self.commands.is_empty(),
                 "startup task '{name}' cannot have replicas, explicit start or commands"
             );
@@ -220,6 +224,26 @@ mod tests {
         configure(&app);
         let error = app.validate().unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
+    }
+
+    #[test]
+    fn container_tasks_require_a_single_session_instance() {
+        invalid(
+            |app| {
+                app.add_container("migrate", "example/migrate")
+                    .lifetime(crate::ContainerLifetime::Persistent)
+                    .run_to_completion();
+            },
+            "ContainerLifetime::Session",
+        );
+        invalid(
+            |app| {
+                app.add_container("migrate", "example/migrate")
+                    .run_to_completion()
+                    .replicas(2);
+            },
+            "cannot have replicas",
+        );
     }
 
     #[test]

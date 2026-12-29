@@ -462,11 +462,11 @@ The [Redis example](examples/redis-api/host/src/main.rs) checks the Redis port a
 | `.wait_tcp(endpoint)` | The named backend port accepts a TCP connection. This is a one-time check on each launch. |
 | `.wait_start(service)` | Every instance is running, regardless of health. |
 | `.wait(service)` | The runtime reports the service running, its endpoints are published and every configured check is healthy. Without checks, only the running state and published endpoints are required. |
-| `.wait_completion(task)` | A process marked with `.run_to_completion()` has exited with code 0. Failure stops startup and the Host cleans up the session. |
+| `.wait_completion(task)` | A process or container marked with `.run_to_completion()` has exited with code 0. Failure stops startup and the Host cleans up the session. |
 
 Pass a resource handle directly to `.wait()` or `.wait_completion()`. Resource names and owned references from `.resource_ref()` also work. Passing an endpoint to `.wait()` selects the owning service. Use `.wait_tcp()` to check only that endpoint. The Host validates wait targets and rejects cycles before building any registered projects.
 
-For example, suppose `./migrate` and `./api` read the database address from `DB_ADDR`. The database process exposes an HTTP readiness endpoint in addition to its SQL port. This Host waits for database readiness, runs the migration once and starts the API only after migration succeeds.
+For example, a migration container and a local API both read the database address from `DB_ADDR`. The Host resolves the address separately for each network. The migration waits for the database's HTTP readiness check, and the API starts only after the migration succeeds.
 
 ```rust
 let db = host.add_process("db", "./database")
@@ -476,7 +476,7 @@ let db = host.add_process("db", "./database")
     .http_health_check_on("admin", "/ready");
 let sql = db.get_endpoint("sql");
 
-let migration = host.add_process("migrate", "./migrate")
+let migration = host.add_container("migrate", "example/migrate:1")
     .env("DB_ADDR", sql.address())
     .wait(db)
     .run_to_completion();
@@ -489,7 +489,9 @@ host.add_process("api", "./api")
     .wait_completion(migration);
 ```
 
-Standalone tasks such as builds still run in declaration order before services. A task that waits on a resource, consumes an endpoint address or is the target of `.wait_completion()` runs alongside the services according to its dependencies. Only explicit waits delay a dependent. An address reference by itself supplies configuration as soon as the runtime allocates the address. Tasks cannot expose ports or declare health checks. Restarting a service reuses successful task results for the current session.
+Standalone tasks such as builds run in declaration order before services. A task that waits on a resource, consumes an endpoint address or is the target of `.wait_completion()` runs alongside the services according to its dependencies. Only explicit waits delay a dependent. An address reference by itself supplies configuration as soon as the runtime allocates the address.
+
+Both `add_container` and `add_dockerfile` support tasks. Keep the default `ContainerLifetime::Session` so each Host session runs its own container. Tasks use one instance and cannot expose ports or declare health checks. Restarting a dependent service reuses successful task results for the current session.
 
 #### Configure a check
 
@@ -808,6 +810,7 @@ The `testing` feature's integration tests exercise replica traffic, interactive 
 
 ```sh
 cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
+cargo test --locked -p tanzanite --features testing --test containers -- --ignored container_task
 cargo test --locked -p tanzanite --features testing,redis --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,valkey --test valkey -- --ignored
 cargo test --locked -p tanzanite --features testing,elasticsearch --test elasticsearch -- --ignored
