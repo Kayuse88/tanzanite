@@ -1,7 +1,7 @@
 {
   "name": "tanzanite",
   "displayName": "Tanzanite",
-  "description": "Debug a Tanzanite Host and its Rust, Node.js and Python services together.",
+  "description": "Debug a Tanzanite Host and its Rust, Go, Node.js and Python services together.",
   "version": "0.1.0",
   "publisher": "Kayuse88",
   "license": "MIT",
@@ -51,11 +51,17 @@
           "type": "string",
           "scope": "machine-overridable",
           "description": "Path to the LLVM lldb-dap executable. Leave empty for automatic discovery."
+        },
+        "tanzanite.dlvPath": {
+          "type": "string",
+          "scope": "machine-overridable",
+          "description": "Path to the Delve executable used to debug Go services. Leave empty for automatic discovery."
         }
       }
     },
     "breakpoints": [
       { "language": "rust" },
+      { "language": "go" },
       { "language": "c" },
       { "language": "cpp" },
       { "language": "python" }
@@ -72,6 +78,7 @@
               "bin": { "type": "string", "description": "Host binary target to build." },
               "runtime": { "type": "string", "enum": ["rust", "microsoft"], "description": "DCP runtime for the new Host." },
               "lldbPath": { "type": "string", "description": "Path to the LLVM lldb-dap executable." },
+              "dlvPath": { "type": "string", "description": "Path to the Delve executable for Go services." },
               "stopOnEntry": { "type": "boolean", "description": "Pause on entry to the Host." },
               "args": { "type": "array", "items": { "type": "string" }, "description": "Arguments to pass to the Host." },
               "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Environment variables for the Host." }

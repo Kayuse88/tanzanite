@@ -3,7 +3,7 @@ import type { Target } from './sessions';
 
 export type DebugInfo =
     | { id: string; adapter: 'lldb' }
-    | { id: string; adapter: 'node' | 'debugpy'; port: number };
+    | { id: string; adapter: 'node' | 'debugpy' | 'delve'; port: number };
 
 export interface DebugTarget extends Target {
     debug: DebugInfo;
@@ -20,6 +20,7 @@ export function debugInfo(target: Target, value?: DebugInfo): DebugInfo | undefi
         const { id, adapter } = value;
         if (adapter === 'lldb' && target.language === 'rust') return { id, adapter };
         if ((adapter === 'node' && target.language === 'javascript') ||
+            (adapter === 'delve' && target.language === 'go') ||
             (adapter === 'debugpy' && target.language === 'python')) {
             const port = value.port;
             if (Number.isInteger(port) && port > 0 && port <= 65535) return { id, adapter, port };
@@ -34,6 +35,10 @@ export function resourceConfig(target: DebugTarget, usePythonExtension: boolean)
     switch (debug.adapter) {
         case 'lldb':
             return { ...common, type: 'tanzanite', resource: name, runId, expectedPid: pid };
+        case 'delve':
+            // Delve already owns the debuggee. The descriptor factory looks
+            // up its local DAP socket by launch ID in the parent session.
+            return { ...common, type: 'tanzanite', mode: 'remote' };
         case 'node':
             return { ...common, type: 'node', address: '127.0.0.1', port: debug.port,
                 continueOnAttach: true, restart: false };

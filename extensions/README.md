@@ -9,7 +9,7 @@ Each editor has its own extension, debug adapter and build. Both support the sam
 
 If you installed a development extension from the old shared directory, install it again from the editor-specific path. Existing debug profiles still work.
 
-Launch builds a Host with Cargo and automatically connects to local Rust, Node.js and Python resources. Each child session uses LLDB, the JavaScript debugger or debugpy. Restarting a resource gives its replacement a new session. Both DCP runtimes work without the Tanzanite CLI. Manual attach remains available for an existing Host or native process.
+Launch builds a Host with Cargo and automatically connects to local Rust, Go, Node.js and Python resources. Each child session uses LLDB, Delve, the JavaScript debugger or debugpy. Restarting a resource gives its replacement a new session. Both DCP runtimes work without the Tanzanite CLI. Manual attach remains available for an existing Host or native process.
 
 The debug API requires Tanzanite SDK 0.6.0 or later.
 

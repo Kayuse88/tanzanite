@@ -1,0 +1,10 @@
+[package]
+name = "hello-go"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+tanzanite = { workspace = true, features = ["go"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

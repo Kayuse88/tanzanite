@@ -5,7 +5,7 @@
     "request": {
       "type": "string",
       "enum": ["launch", "attach"],
-      "description": "Launch a Host with automatic debugging for Rust, Node.js and Python resources, or attach LLDB to a running Host or native service."
+      "description": "Launch a Host with automatic debugging for Rust, Go, Node.js and Python resources, or attach LLDB to a running Host or native service."
     },
     "manifestPath": {
       "type": "string",
@@ -33,6 +33,11 @@
       "type": "string",
       "minLength": 1,
       "description": "Path to the LLVM lldb-dap executable."
+    },
+    "dlvPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path to the Delve (dlv) executable for debugging Go services."
     },
     "jsDebugPath": {
       "type": "string",

@@ -108,7 +108,7 @@ export async function launch(root: string, config: Configuration, runtimeDir: st
     if (editorRun && !config.noDebug) {
         env.TANZANITE_RUN_ID = editorRun;
         env.TANZANITE_DEBUG_SESSION = editorRun;
-        env.TANZANITE_DEBUG_LANGUAGES = 'rust,javascript,python';
+        env.TANZANITE_DEBUG_LANGUAGES = 'rust,javascript,python,go';
     }
     if (config.runtime) env.TANZANITE_RUNTIME = config.runtime;
     return { program, cwd, env, args: config.args, stopOnEntry: config.stopOnEntry, noDebug: config.noDebug };

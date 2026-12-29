@@ -113,6 +113,7 @@ fn debug_adapter(
     // Child sessions inherit the same executable and environment.
     for (setting, name) in [
         ("lldbPath", "TANZANITE_LLDB_DAP"),
+        ("dlvPath", "TANZANITE_DLV_PATH"),
         ("jsDebugPath", "TANZANITE_JS_DEBUG_DAP"),
         ("debugpyPath", "TANZANITE_DEBUGPY_PATH"),
     ] {
@@ -197,7 +198,8 @@ mod tests {
         let config = json!({
             "request": "attach", "resource": "web-1", "runId": "a-run",
             "manifestPath": "host/Cargo.toml", "lldbPath": "/custom/lldb-dap",
-            "jsDebugPath": "/custom/dapDebugServer.js", "debugpyPath": "/custom/libs"
+            "jsDebugPath": "/custom/dapDebugServer.js", "debugpyPath": "/custom/libs",
+            "dlvPath": "/custom/dlv"
         })
         .to_string();
         let binary = debug_adapter(
@@ -215,6 +217,7 @@ mod tests {
             binary.envs,
             [
                 ("TANZANITE_LLDB_DAP".into(), "/custom/lldb-dap".into()),
+                ("TANZANITE_DLV_PATH".into(), "/custom/dlv".into()),
                 (
                     "TANZANITE_JS_DEBUG_DAP".into(),
                     "/custom/dapDebugServer.js".into()

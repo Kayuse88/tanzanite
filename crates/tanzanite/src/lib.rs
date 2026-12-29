@@ -1,7 +1,9 @@
 //! Model processes, containers, and endpoints for a Tanzanite Host.
 //!
 //! The default `host` feature includes the runtime and dashboard. Enable features
-//! such as `rust`, `python`, `javascript` or `redis` to add methods to [`ResourceBuilder`].
+//! such as `rust`, `go`, `python`, `javascript` or `redis` to add methods to [`ResourceBuilder`].
+//! With `go` enabled, `add_go_app` builds a Go main package at local startup.
+//! Use `GoApp::new("../backend").package("./cmd/api")` to select a command.
 //! Enable `testing` in dev-dependencies to use `tanzanite::testing::TestApp`.
 //!
 //! ```

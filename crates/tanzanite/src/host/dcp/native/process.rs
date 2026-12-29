@@ -35,6 +35,7 @@ impl Process {
             .env_remove("TANZANITE_DEBUG_SESSION")
             .env_remove("TANZANITE_DEBUG_LANGUAGES")
             .env_remove("TANZANITE_DEBUGPY_PATH")
+            .env_remove("TANZANITE_DLV_PATH")
             .env_remove("TANZANITE_BUNDLED_CLI")
             .env_remove("TANZANITE_DCP_PATH")
             .env_remove("DCP_SECURE_TOKEN")

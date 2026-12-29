@@ -64,9 +64,18 @@ impl Profile {
     }
 }
 
+#[derive(Clone)]
 pub enum Target {
     Attached,
-    Launched { workspace: PathBuf, id: String },
+    Delve {
+        workspace: PathBuf,
+        run: String,
+        instance: String,
+    },
+    Launched {
+        workspace: PathBuf,
+        id: String,
+    },
 }
 
 pub async fn workspace(root: &Path, args: &Value) -> Result<PathBuf> {
@@ -106,9 +115,9 @@ pub async fn prepare(
     if coordinator.is_some() {
         env["TANZANITE_DEBUG_SESSION"] = json!(id);
         env["TANZANITE_DEBUG_LANGUAGES"] = if backends::js_debug().is_some() {
-            json!("rust,javascript,python")
+            json!("rust,javascript,python,go")
         } else {
-            json!("rust,python")
+            json!("rust,python,go")
         };
         if env["TANZANITE_DEBUGPY_PATH"].is_null()
             && std::env::var_os("TANZANITE_DEBUGPY_PATH").is_none()
@@ -137,11 +146,40 @@ pub async fn prepare(
 }
 
 impl Target {
+    // DCP can interrupt the traced program before terminating Delve. A
+    // stopped debugger may then hold the old replica until DCP times out.
+    // Zed gives each child its own adapter, so watch only this generation.
+    pub async fn retired(&self) {
+        let Self::Delve {
+            workspace,
+            run,
+            instance,
+        } = self
+        else {
+            return std::future::pending().await;
+        };
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            let host = match session::owned(workspace, run) {
+                Ok(Some(host)) => host,
+                Ok(None) => return,
+                Err(_) => continue,
+            };
+            // The Host can be paused under LLDB. Only a successful snapshot
+            // can confirm that the debugger was retired during a restart.
+            if let Ok(snapshot) = host.targets().await {
+                if !snapshot.resources().any(|(_, id)| id == instance) {
+                    return;
+                }
+            }
+        }
+    }
+
     // Resume and detach from a registered Host so it can process /stop. A
     // launch paused before registration can be terminated directly by LLDB.
     pub fn disconnect(&self, request: &mut Value) -> Result<Option<session::Session>> {
-        let detach =
-            matches!(self, Self::Attached) || request["arguments"]["terminateDebuggee"] == false;
+        let detach = !matches!(self, Self::Launched { .. })
+            || request["arguments"]["terminateDebuggee"] == false;
         let owned = match self {
             Self::Launched { workspace, id } if !detach => session::owned(workspace, id)?,
             _ => None,

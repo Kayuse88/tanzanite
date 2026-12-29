@@ -101,6 +101,8 @@ impl Host {
             runtime: self.runtime,
             model: draft.model,
             preparations: draft.preparations,
+            #[cfg(feature = "go")]
+            go_apps: draft.go_apps,
             #[cfg(any(
                 feature = "turbo",
                 feature = "pnpm",
@@ -138,6 +140,8 @@ pub struct Application {
     runtime: Runtime,
     model: AppModel,
     preparations: BTreeMap<String, ProcessPreparation>,
+    #[cfg(feature = "go")]
+    go_apps: BTreeMap<String, crate::GoApp>,
     #[cfg(any(
         feature = "turbo",
         feature = "pnpm",

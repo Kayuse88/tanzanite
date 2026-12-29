@@ -71,6 +71,9 @@ export function activate(context: vscode.ExtensionContext) {
                     const value = defaults.get<string>(key);
                     if (!config[key] && value) config[key] = value;
                 }
+                if (config.request === 'launch' && !config.dlvPath && !config.env?.TANZANITE_DLV_PATH) {
+                    config.dlvPath = defaults.get<string>('dlvPath');
+                }
                 return config;
             }
         }),
@@ -85,7 +88,7 @@ export function activate(context: vscode.ExtensionContext) {
                     applications.set(session.id, application);
                     return new vscode.DebugAdapterInlineImplementation(application);
                 }
-                const port = owner?.pythonPort(config.tanzaniteInstance);
+                const port = config.request === 'attach' && owner?.dapPort(config.tanzaniteInstance);
                 if (port) return new vscode.DebugAdapterServer(port, '127.0.0.1');
                 const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
                 if (session.configuration.lldbPath) env.TANZANITE_LLDB_DAP = session.configuration.lldbPath;

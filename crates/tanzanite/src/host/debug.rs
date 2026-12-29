@@ -14,11 +14,16 @@ use uuid::Uuid;
 
 use super::parameters::Parameters;
 
+#[cfg(feature = "go")]
+mod delve;
+
 #[derive(Default)]
 pub(super) struct DebugSession {
     enabled: BTreeSet<String>,
     node_options: Option<String>,
     debugpy_path: Option<String>,
+    #[cfg(feature = "go")]
+    pub(super) delve: Option<PathBuf>,
     launches: Mutex<BTreeMap<String, Arc<Launch>>>,
 }
 
@@ -50,10 +55,15 @@ impl Launch {
             if self.endpoint.get().is_none() {
                 let path = dir.path().join(if native { "pid" } else { "port" });
                 let meta = fs::symlink_metadata(&path).ok()?;
-                if !meta.is_file() || !(1..=10).contains(&meta.len()) {
+                if !meta.is_file() || meta.len() == 0 {
                     return None;
                 }
-                let value = fs::read_to_string(path).ok()?.parse::<u32>().ok()?;
+                let value = match self.adapter {
+                    #[cfg(feature = "go")]
+                    "delve" => u32::from(delve::port(&path)?),
+                    _ if meta.len() <= 10 => fs::read_to_string(path).ok()?.parse::<u32>().ok()?,
+                    _ => return None,
+                };
                 if value == 0 || (!native && value > u16::MAX.into()) {
                     return None;
                 }
@@ -99,14 +109,24 @@ impl DebugSession {
         if background || read("TANZANITE_DEBUG_SESSION").as_deref() != Some(&id.to_string()) {
             return Self::default();
         }
+        let enabled: BTreeSet<_> = read("TANZANITE_DEBUG_LANGUAGES")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|language| {
+                matches!(*language, "rust" | "javascript" | "python")
+                    || (cfg!(feature = "go") && *language == "go")
+            })
+            .map(str::to_owned)
+            .collect();
         Self {
-            enabled: read("TANZANITE_DEBUG_LANGUAGES")
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|language| matches!(*language, "rust" | "javascript" | "python"))
-                .map(str::to_owned)
-                .collect(),
+            #[cfg(feature = "go")]
+            delve: if enabled.contains("go") {
+                delve::resolve(read("TANZANITE_DLV_PATH"))
+            } else {
+                None
+            },
+            enabled,
             node_options: read("NODE_OPTIONS"),
             debugpy_path: read("TANZANITE_DEBUGPY_PATH"),
             ..Self::default()
@@ -140,6 +160,16 @@ impl DebugSession {
             return Ok(program);
         }
         let (adapter, directory, program) = match language {
+            #[cfg(feature = "go")]
+            "go" => {
+                let Some(dlv) = &self.delve else {
+                    eprintln!("Tanzanite: running '{instance}' without Go debugging. Install dlv on PATH or set TANZANITE_DLV_PATH.");
+                    return Ok(program);
+                };
+                let dir = debug_directory()?;
+                delve::configure(&program, dir.path(), args)?;
+                ("delve", Some(dir), dlv.clone())
+            }
             #[cfg(not(target_os = "macos"))]
             "rust" => ("lldb", None, program),
             #[cfg(target_os = "macos")]
@@ -273,7 +303,7 @@ fn node_script(args: &[String]) -> Option<NodeScript<'_>> {
     Some(NodeScript { task, package })
 }
 
-fn bootstrap(name: &str, source: &str) -> Result<(TempDir, String)> {
+fn debug_directory() -> Result<TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("tanzanite-debug-");
     #[cfg(unix)]
@@ -281,9 +311,13 @@ fn bootstrap(name: &str, source: &str) -> Result<(TempDir, String)> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    let directory = builder
+    builder
         .tempdir()
-        .context("create private debugger directory")?;
+        .context("create private debugger directory")
+}
+
+fn bootstrap(name: &str, source: &str) -> Result<(TempDir, String)> {
+    let directory = debug_directory()?;
     let file = directory.path().join(name);
     fs::write(&file, source)?;
     // Node resolves symlinks before setting __filename. Keep the preload

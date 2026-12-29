@@ -131,6 +131,22 @@ test('automatic target data cannot select executables, endpoints outside loopbac
     assert.deepEqual(resourceConfig(python, false).connect, { host: '127.0.0.1', port: 31622 });
 });
 
+test('Go uses the current Host Delve listener and a remote attach request', () => {
+    const worker: Target = { kind: 'process', name: 'worker', language: 'go', runId: randomUUID(),
+        resource: 'worker', program: '/untrusted', pid: 1337 };
+    const id = randomUUID();
+    const input = { adapter: 'delve' as const, id, port: 41300, host: 'elsewhere', mode: 'local' };
+    const debug = debugInfo(worker, input)!;
+    assert.deepEqual(debug, { id, adapter: 'delve', port: 41300 });
+    assert.deepEqual(resourceConfig({ ...worker, debug }, false), {
+        name: 'Tanzanite: worker', type: 'tanzanite', request: 'attach', mode: 'remote', tanzaniteInstance: id,
+    });
+    for (const port of [0, -1, 1.5, 65536]) assert.throws(() => debugInfo(worker, { ...input, port }));
+    assert.throws(() => debugInfo({ ...worker, language: 'rust' }, input));
+    assert.throws(() => debugInfo(worker, { ...input, adapter: 'debugpy' }));
+    assert.throws(() => debugInfo(worker, { id, adapter: 'lldb' }));
+});
+
 test('one attach per replica generation and no stale Rust PID on restart', () => {
     const generations = new Generations();
     const item = (name: string, pid: number): DebugTarget => ({ kind: 'process', name, resource: 'api',

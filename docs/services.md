@@ -19,6 +19,24 @@ Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to di
 
 To set breakpoints in the Host and its web service, follow [Debug in Zed or VS Code](debugging.md). Start a Tanzanite launch in the storefront directory. The editor connects to the web service automatically.
 
+## Run a Go service
+
+Install the Go SDK and run `tanzanite add go` in your project. The [Hello Go example](../examples/hello-go/README.md) uses a main package in the module root. For a project with several commands, select the one to build with `GoApp::package`.
+
+```rust
+use tanzanite::GoApp;
+
+let catalog = host.add_go_app("catalog", GoApp::new("../backend").package("./cmd/catalog"))?
+    .http_endpoint("PORT")
+    .http_health_check("/health");
+host.add_go_app("web", "../web")?
+    .http_endpoint("PORT")
+    .reference(catalog)
+    .wait(catalog);
+```
+
+Both servers read their listening port with `os.Getenv("PORT")`. The web app starts after the catalog passes its health check and reads its address with `os.Getenv("CATALOG_URL")`. See [Go apps](../README.md#go-apps) for project paths and toolchain selection.
+
 ## Connect to data services
 
 Enable only the integrations your Host uses. Each command adds one feature to the Host manifest.
@@ -192,9 +210,9 @@ host.add_process("backend", "dotnet").arg("Backend.dll")
 | `.reference(events)` | `EVENTS_KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_BOOTSTRAP_SERVERS` | `ConnectionStrings__events` |
 | `.reference_as(orders, "order-store")` | `ORDER_STORE_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__order-store` |
 
-The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `process.env.DATABASE_URL` and a Rust service uses `std::env::var("DATABASE_URL")?`. A .NET app can look up `configuration.GetConnectionString("orders")`. The provider exports a URI or, for Kafka, a bootstrap address. Use a compatible driver or supply a custom connection string.
+The Python worker can use `os.environ["DATABASE_URL"]`. Go services use `os.Getenv("DATABASE_URL")`, Node.js services use `process.env.DATABASE_URL` and Rust services use `std::env::var("DATABASE_URL")?`. A .NET app can look up `configuration.GetConnectionString("orders")`. The provider exports a URI or, for Kafka, a bootstrap address. Use a compatible driver or supply a custom connection string.
 
-- **Style selection.** Rust, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
+- **Style selection.** Rust, Go, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
 - **Names and aliases.** An alias applies to one consumer. Use ASCII letters and digits with optional single `-` or `_` separators. Portable names convert letters to uppercase, replace hyphens with underscores and prefix a leading digit with `_`. Use distinct aliases if two names would generate the same key. Custom and external connection strings use `<NAME>_URL` in portable mode. On a custom provider, pair `.connection_string(...)` with `.connection_kind(tanzanite::ConnectionKind::Database)` or `.connection_kind(tanzanite::ConnectionKind::Redis)` to opt into the built-in naming conventions.
 - **Endpoints.** A portable reference to a service exposes one `<NAME>_<ENDPOINT>_URL` per selected endpoint. The short `<NAME>_URL` selects the only endpoint or prefers the endpoint named `https`, then `http`. With several other names the Host omits the short key. An exported connection string takes precedence for references to the whole service. To import a specific endpoint, use `.reference(catalog.get_endpoint("http"))`.
 - **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `VALKEY_URL`, `ELASTICSEARCH_URL`, `MONGODB_URL`, `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple connections of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.

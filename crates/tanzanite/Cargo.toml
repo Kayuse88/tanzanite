@@ -26,6 +26,7 @@ testing = ["host"]
 rust = ["host", "cargo"]
 javascript = ["host"]
 python = ["host"]
+go = ["host"]
 pnpm = ["host"]
 bun = ["host"]
 yarn = ["host"]
@@ -100,6 +101,10 @@ required-features = ["host"]
 [[test]]
 name = "environment"
 required-features = ["host"]
+
+[[test]]
+name = "go"
+required-features = ["testing", "go"]
 
 [[test]]
 name = "health_dependencies"

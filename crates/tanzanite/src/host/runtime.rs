@@ -81,6 +81,34 @@ async fn run_session(
     } else {
         signals(stop.clone())?
     };
+    let mut directory_builder = tempfile::Builder::new();
+    directory_builder.prefix("tanzanite-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        directory_builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let directory = directory_builder.tempdir()?;
+    let debug = Arc::new(crate::host::debug::DebugSession::for_run(
+        run_id,
+        background,
+        &parameters,
+    ));
+    // Keep the compiled Go commands in the private session directory through
+    // restarts and shutdown. Neither model inspection nor Compose builds them.
+    #[cfg(feature = "go")]
+    for spec in &app.model.resources {
+        let Some(go) = app.go_apps.remove(&spec.name) else {
+            continue;
+        };
+        let output = directory.path().join("go").join(&spec.name);
+        let parameters = parameters.clone();
+        let debugging = spec.lifecycle == ResourceLifecycle::Service && debug.delve.is_some();
+        app.preparations.insert(
+            spec.name.clone(),
+            Box::pin(async move { go.build(output, debugging, &parameters).await }),
+        );
+    }
     let debug_languages = Arc::new(std::mem::take(&mut app.debug_languages));
     let mut model = tokio::select! {
         biased;
@@ -117,14 +145,6 @@ async fn run_session(
         otlp,
         |key| env::var_os(key).is_some(),
     );
-    let mut directory_builder = tempfile::Builder::new();
-    directory_builder.prefix("tanzanite-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        directory_builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let directory = directory_builder.tempdir()?;
     crate::host::dcp::prepare_initialization(&mut model, &current, directory.path())?;
     let observed = Arc::new(Observation::default());
     let mut session = match Session::start(
@@ -158,7 +178,7 @@ async fn run_session(
             runtime,
             startup_complete: Default::default(),
             debug_languages,
-            debug: Arc::new(crate::host::debug::DebugSession::for_run(run_id, background, &parameters)),
+            debug,
             telemetry: Collector::new(parameters.redactor.clone()),
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
             parameters: parameters.clone(),
@@ -788,6 +808,9 @@ async fn launch_one(
                 .debug_languages
                 .get(&spec.name)
                 .copied()
+                // Headless Delve returns its own exit code. Startup tasks
+                // must propagate the Go program's exit status to wait_completion.
+                .filter(|&lang| lang != "go" || spec.lifecycle == ResourceLifecycle::Service)
                 .unwrap_or("native");
             future::try_join_all(instances.map(|(name, mut env)| {
                 let (program, cwd, ports) = (&program, &cwd, &ports);

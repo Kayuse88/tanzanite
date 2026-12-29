@@ -167,6 +167,16 @@ impl Connection {
         })
     }
 
+    pub async fn go(port: u16, message: &mut Value) -> Result<Self> {
+        // The Host already started Delve with the executable and arguments.
+        // Its "remote" mode attaches to that target over the local DAP socket.
+        message["arguments"] = json!({
+            "name": "Go", "type":"go", "request":"attach",
+            "mode":"remote", "stopOnEntry":false
+        });
+        Self::tcp(port).await
+    }
+
     pub async fn python(port: u16, message: &mut Value) -> Result<Self> {
         message["arguments"] = json!({
             "name": "Python", "type":"debugpy", "request":"attach",

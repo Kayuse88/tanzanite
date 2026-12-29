@@ -17,6 +17,7 @@ const INTEGRATIONS: &[&str] = &[
     "rust",
     "javascript",
     "python",
+    "go",
     "pnpm",
     "bun",
     "yarn",

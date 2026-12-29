@@ -1,6 +1,6 @@
 # Tanzanite for Zed
 
-Launch a Rust Host and debug its Rust, Node.js and Python services in one run. Both the Zed extension and its native DAP adapter are written in Rust. They work with either DCP runtime and require no Tanzanite CLI or `.debug()` calls.
+Launch a Rust Host and debug its Rust, Go, Node.js and Python services in one run. Both the Zed extension and its native DAP adapter are written in Rust. They work with either DCP runtime and require no Tanzanite CLI or `.debug()` calls.
 
 ## Install
 
@@ -21,15 +21,16 @@ On first use, the [extension](src/lib.rs) writes the bundled [native adapter sou
 
 ## Language support
 
-Use Tanzanite SDK 0.6.0 or later for automatic discovery. The Host exposes debug targets for local services registered through its typed integrations, including `add_rust_app`, `add_node_app` and `add_python_app`.
+Automatic discovery requires a Host built with Tanzanite SDK 0.6.0 or later. For Go, use a build that includes the `go` feature and register the service with `add_go_app`. Other supported integrations include `add_rust_app`, `add_node_app` and `add_python_app`.
 
 | Target | Prerequisite | Optional launch setting |
 | --- | --- | --- |
 | Host and Rust | LLVM `lldb-dap`. The adapter attaches to Rust services after DCP reports the PID, so a very early breakpoint can be missed. | `lldbPath` selects the executable. |
+| Go | Install Go and [Delve](https://github.com/go-delve/delve). When you launch the Host, the adapter connects to each service's local Delve listener using [DAP remote attach](https://github.com/go-delve/delve/blob/master/Documentation/api/dap/README.md). | `dlvPath` or `TANZANITE_DLV_PATH` selects the `dlv` executable when it is outside `PATH`. |
 | JavaScript | Node.js on `PATH` and the standalone `vscode-js-debug` server. The adapter checks Zed's cached JavaScript debugger, then `js-debug-adapter` on `PATH`. | `jsDebugPath` or `TANZANITE_JS_DEBUG_DAP` points to `js-debug/src/dapDebugServer.js` or the standalone executable. |
 | Python | Install `debugpy` in the service's interpreter. The adapter also checks Zed's cached Debugpy package. | `debugpyPath` or `TANZANITE_DEBUGPY_PATH` points to a directory containing the `debugpy/` package. |
 
-Use absolute paths for the debugger settings. If the JavaScript or Python debugger is missing, the affected service runs with a warning. Arbitrary process commands, Bun and containers are outside automatic discovery.
+Use absolute paths for the debugger settings. If the Go, JavaScript or Python debugger is missing, the affected service runs with a warning. Arbitrary process commands, Bun and containers are outside automatic discovery.
 
 ## Sessions
 

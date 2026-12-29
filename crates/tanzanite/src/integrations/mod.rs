@@ -2,6 +2,8 @@
 mod bun;
 #[cfg(feature = "elasticsearch")]
 mod elasticsearch;
+#[cfg(feature = "go")]
+mod go;
 #[cfg(feature = "javascript")]
 mod javascript;
 #[cfg(feature = "kafka")]
@@ -43,6 +45,8 @@ mod yarn;
 pub use bun::BunWorkspace;
 #[cfg(feature = "elasticsearch")]
 pub use elasticsearch::Elasticsearch;
+#[cfg(feature = "go")]
+pub use go::GoApp;
 #[cfg(feature = "kafka")]
 pub use kafka::Kafka;
 #[cfg(feature = "mongodb")]

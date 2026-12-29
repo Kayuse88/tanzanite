@@ -117,12 +117,12 @@ Use the returned run ID with `tanzanite wait web --run <id> --json`, `tanzanite 
 
 ## Debug in Zed or VS Code
 
-Start one **Tanzanite** launch in either [editor extension](extensions/README.md) to debug the Host and its local Rust, Node.js and Python services together. Both Rust DCP and Microsoft DCP use the same resource declarations. Each replica gets a child session that reconnects when you restart the resource. No `.debug()` calls or Tanzanite CLI installation are needed.
+Start one **Tanzanite** launch in either [editor extension](extensions/README.md) to debug the Host and its local Rust, Go, Node.js and Python services together. Both Rust DCP and Microsoft DCP use the same resource declarations. Each replica gets a child session that reconnects when you restart the resource. No `.debug()` calls or Tanzanite CLI installation are needed.
 
 - In **VS Code**, install the [TypeScript extension](extensions/vscode/README.md). Choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
 - In **Zed**, install the [Rust extension](extensions/zed/README.md). Use the **Tanzanite** adapter in [debug.json](extensions/zed/examples/debug.json) and run **debugger: start**.
 
-Use Tanzanite 0.6.0 or later. See the [debugging guide](docs/debugging.md) for language debugger requirements, the Hello HTTP walkthrough, manual native attach and the optional CLI adapter.
+For Go services, install Delve (`dlv`) and use a Host and editor extension with Go support. See the [debugging guide](docs/debugging.md) for language debugger requirements, the Hello HTTP walkthrough, manual native attach and the optional CLI adapter.
 
 ## Local dashboard
 
@@ -210,7 +210,7 @@ assert_eq!(app.model().resources.len(), 2);
 app.run().await
 ```
 
-`build()` consumes the Host, validates the declarations and returns an `Application`. Its `model()` method borrows the finalized declarations. During configuration, `host.model()` returns an owned snapshot that stays unchanged as you add resources. Compiling registered Cargo projects, opening the dashboard and starting the runtime all wait until `run()`.
+`build()` consumes the Host, validates the declarations and returns an `Application`. Its `model()` method borrows the finalized declarations. During configuration, `host.model()` returns an owned snapshot that stays unchanged as you add resources. Compiling registered Rust and Go projects, opening the dashboard and starting the runtime all wait until `run()`.
 
 `tanzanite run` builds and launches the Host. The Host builds the projects registered with `add_rust_app()` before starting the runtime. The runtime launches the executable reported by Cargo directly, so `tanzanite ps` shows the service process PID. The Host resolves manifest paths relative to its working directory. By default, each service runs in the directory containing its manifest. To select a workspace member or binary, use an expression such as `host.add_rust_app("jobs", tanzanite::RustApp::new("../Cargo.toml").package("backend").bin("worker"))`.
 
@@ -363,11 +363,12 @@ The Host sets `API_URL` and `API_HTTP_URL` on `web` to a URL such as `http://127
 | Client | Read the URL |
 | --- | --- |
 | Rust | `std::env::var("API_URL")?` |
+| Go | `os.Getenv("API_URL")` |
 | JavaScript or TypeScript | `process.env.API_URL` |
 | Python | `os.environ["API_URL"]` |
 | .NET launched with `dotnet` | `configuration["services:api:http:0"]` |
 
-Rust, JavaScript, Python and generic workloads use `EnvStyle::Portable`. For `add_process` with a `dotnet` or `dotnet.exe` executable, the Host selects `EnvStyle::DotNet` and supplies `services__api__http__0`. Choose a style explicitly on the consumer with `.env_style(tanzanite::EnvStyle::DotNet)`, for example when .NET runs inside a container. See [environment variables by consumer](docs/services.md#environment-variables-by-consumer) for multiple databases, aliases and overrides.
+Rust, Go, JavaScript, Python and generic workloads use `EnvStyle::Portable`. For `add_process` with a `dotnet` or `dotnet.exe` executable, the Host selects `EnvStyle::DotNet` and supplies `services__api__http__0`. Choose a style explicitly on the consumer with `.env_style(tanzanite::EnvStyle::DotNet)`, for example when .NET runs inside a container. See [environment variables by consumer](docs/services.md#environment-variables-by-consumer) for multiple databases, aliases and overrides.
 
 | Consumer configuration | Environment supplied by the Host in portable mode |
 | --- | --- |
@@ -511,6 +512,25 @@ host.add_process("worker", "./worker")
 
 Checks run in parallel with a two-second timeout per check. Customize the policy per resource with `.health_interval(duration)`, `.health_timeout(duration)`, `.health_retry_interval(duration)` and `.health_retries(count)`. The Host repeats them two seconds after a healthy result and retries after 500 ms otherwise. **Checking**, **Degraded** and **Unhealthy** all block readiness. The Host prints `Application ready` after automatically started services reach readiness and their startup tasks succeed. Explicit-start services and their dependents can be brought up later. Checks run even with `--no-dashboard`.
 
+### Go apps
+
+Run `tanzanite add go` or enable the `go` feature on the Host. Install the Go SDK and make `go` available on `PATH`. To try the [Hello Go example](examples/hello-go/README.md), run `cargo run -p hello-go` from the repository root with Go 1.22 or later.
+
+```rust
+use tanzanite::GoApp;
+
+let api = host.add_go_app("api", "../api")?
+    .http_endpoint("PORT")
+    .http_health_check("/health");
+host.add_go_app("worker", GoApp::new("../jobs").package("./cmd/worker"))?
+    .reference(api)
+    .wait(api);
+```
+
+Pass a project directory, `go.mod`, `go.work` or a single `.go` file. The Host resolves paths from its working directory. For a module or workspace, use `.package(...)` to select one main package relative to the project directory. The default is `.`. Use `GoApp::executable` to select a different Go toolchain.
+
+At local startup the Host runs `go build` once per resource. Replicas and resource restarts reuse that executable until the Host exits. Restart the Host to rebuild after editing Go code. The app runs in the project directory by default. Use `.cwd(...)` to change its working directory and `.arg(...)` to pass application arguments.
+
 ### JavaScript apps
 
 Enable the `javascript` feature to run a Node.js file directly or run a script from a project's `package.json`. The `bun`, `pnpm`, `yarn` and `turbo` features are independent of `javascript` and of each other.
@@ -651,6 +671,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 | `crates/tanzanite-cli` | Project creation, diagnostics, debugging, resource control, Compose publication and deployment |
 | [`dashboard`](dashboard/README.md) | SvelteKit source and build tooling for the embedded dashboard |
 | [`examples/hello-http`](examples/hello-http/README.md) | Run an HTTP server without Docker and inspect its assigned address and request logs |
+| [`examples/hello-go`](examples/hello-go/README.md) | Build a Go HTTP service and check readiness at `/health` |
 | [`examples/hello-javascript`](examples/hello-javascript/README.md) | Run a server using Node.js's built-in HTTP module through a package script |
 | [`examples/hello-python`](examples/hello-python/README.md) | Run an HTTP server built with the Python standard library |
 | [`examples/monorepo`](examples/monorepo/README.md) | Run a Python API with pnpm, then build the shared and web packages and start the dev server with Turbo |
@@ -733,6 +754,7 @@ Packaged releases work with the default settings. You can use the following sett
 | `TANZANITE_CONTAINER_RUNTIME` | Selects `docker` or `podman` for containers in the Rust runtime. |
 | `TANZANITE_DCP_PATH` | Sets an explicit executable path for Microsoft DCP. |
 | `TANZANITE_DCP_AUTO_INSTALL` | Set to `0` to prevent downloading DCP on a cache miss. Defaults to `1`. |
+| `TANZANITE_DLV_PATH` | Select the Delve executable for Go debugging. Defaults to `dlv` on `PATH`. |
 | `TANZANITE_CACHE_DIR` | Overrides the user-specific cache directory for the bundled DCP and the Host’s verified NuGet package. Defaults to `~/Library/Caches/tanzanite` on macOS, `$XDG_CACHE_HOME/tanzanite` or `~/.cache/tanzanite` on Linux, and `%LOCALAPPDATA%\tanzanite` on Windows. |
 | `TANZANITE_DATA_DIR` | Sets the private, absolute data directory for [local secrets](#manage-local-secrets), persistent generated integration credentials and initialization SQL for persistent containers. |
 | `TANZANITE_RUNTIME_DIR` | Sets the user-specific absolute path for session registration files for running Hosts. |
@@ -749,6 +771,12 @@ TANZANITE_TEST_ARCHIVE="$PWD/dist/tanzanite-aarch64-apple-darwin.tar.gz" \
 ```
 
 The package smoke test first checks that a Host configured for Rust starts without extracting DCP. It exercises both runtimes with a process-only Host, checking startup, JSON status, custom commands, logs, stdin on Unix and shutdown. It also moves the CLI to another directory and runs it again to verify that it reuses the DCP cache.
+
+With Go 1.22 or later, test service discovery across a restart using two main packages in one module. Set `TANZANITE_RUNTIME=rust` to run the same test with the built-in runtime.
+
+```sh
+cargo test --locked -p tanzanite --features testing,go --test go -- --ignored
+```
 
 With pnpm 12 and Turbo 2.10 or later, you can verify how many times dependencies are installed. The tests count installation hooks for direct and nested pnpm commands, Turbo builds, Host restarts and a changed package manifest. They cover both manual installation and shared `.install()` workspaces. The pnpm and Redis tests use the debug CLI built by Cargo by default. Set `TANZANITE_DCP_PATH` to use an installed DCP, or `TANZANITE_TEST_CLI` to test a packaged CLI instead. Turbo is resolved from `PATH` unless you supply `TANZANITE_TEST_TURBO`.
 

@@ -13,7 +13,7 @@ The Host includes a Rust runtime and a Microsoft Developer Control Plane (DCP) a
 
 The default Microsoft runtime uses DCP **0.27.3**. To use an installed copy, set `TANZANITE_DCP_PATH` or put `dcp` on your `PATH`. On supported platforms, the Host can download the pinned package from NuGet, verify it and cache it for offline use. Set `TANZANITE_DCP_AUTO_INSTALL=0` to prevent downloads. The [platform packages](https://github.com/Kayuse88/tanzanite#build-a-release-package) include DCP and its helpers.
 
-To debug the Host and its Rust, Node.js and Python services in a single launch, see [Debug in Zed or VS Code](https://github.com/Kayuse88/tanzanite/blob/main/docs/debugging.md). The extensions discover local resources through the Host API with either DCP runtime. The CLI is optional.
+To debug the Host and its Rust, Go, Node.js and Python services in a single launch, see [Debug in Zed or VS Code](https://github.com/Kayuse88/tanzanite/blob/main/docs/debugging.md). The extensions discover local resources through the Host API with either DCP runtime. The CLI is optional.
 
 For coding agents, use `tanzanite skill install` to install the bundled Codex skill or add `--agent claude` for Claude Code. The [agent guide](https://github.com/Kayuse88/tanzanite/blob/main/docs/agents.md) covers JSON output, session discovery and detached runs.
 
@@ -80,7 +80,7 @@ host.add_process("web", "./web")
 
 `http_endpoint("PORT")` passes a dynamically assigned listening port to the local API in `PORT`. For fixed ports, use `http_endpoint(8080)` or `https_endpoint(8443)` on a process or container. HTTPS requires the service to configure TLS. Use `api.get_endpoint("http")` to reference just the HTTP endpoint.
 
-The Host supplies `API_URL` and `API_HTTP_URL` to `web`. Clients need no Tanzanite dependency. Read `std::env::var("API_URL")?` in Rust, `process.env.API_URL` in Node.js or `os.environ["API_URL"]` in Python. A process launched with `dotnet` receives `services__api__http__0` automatically. Add `.env_style(tanzanite::EnvStyle::DotNet)` to select that convention for a container. See [service discovery and references](https://github.com/Kayuse88/tanzanite#service-discovery-and-references) for connection strings, aliases and container networking.
+The Host supplies `API_URL` and `API_HTTP_URL` to `web`. Clients need no Tanzanite dependency. Read `std::env::var("API_URL")?` in Rust, `os.Getenv("API_URL")` in Go, `process.env.API_URL` in Node.js or `os.environ["API_URL"]` in Python. A process launched with `dotnet` receives `services__api__http__0` automatically. Add `.env_style(tanzanite::EnvStyle::DotNet)` to select that convention for a container. See [service discovery and references](https://github.com/Kayuse88/tanzanite#service-discovery-and-references) for connection strings, aliases and container networking.
 
 ## Parameters and secrets
 
@@ -149,6 +149,7 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | --- | --- |
 | `host` (default) | Processes, containers, both runtimes, dashboard, telemetry and Compose |
 | `rust` | Binaries built from Cargo projects |
+| `go` | [Go main packages](https://github.com/Kayuse88/tanzanite#go-apps) built with the Go SDK using `add_go_app` and `GoApp` |
 | `javascript` | Node.js files and scripts via `node --run` |
 | `python` | Python files and modules |
 | `bun` | Bun scripts and workspace commands |

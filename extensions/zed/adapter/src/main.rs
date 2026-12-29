@@ -79,6 +79,7 @@ impl Bridge {
                     .context("The original Host has stopped")?
                     .targets()
                     .await?;
+                let mut target = Target::Attached;
                 let backend = match snapshot.backend(resource, id)? {
                     Backend::Rust(pid) => {
                         message["arguments"] = json!({"pid":pid,"stopOnEntry":false});
@@ -95,8 +96,16 @@ impl Bridge {
                         Connection::javascript(port, root, message).await?
                     }
                     Backend::Python(port) => Connection::python(port, message).await?,
+                    Backend::Go(port) => {
+                        target = Target::Delve {
+                            workspace: project.workspace,
+                            run: run.to_string(),
+                            instance: id.to_owned(),
+                        };
+                        Connection::go(port, message).await?
+                    }
                 };
-                (backend, Target::Attached)
+                (backend, target)
             }
             _ => (
                 Connection::lldb()?,
@@ -173,9 +182,15 @@ impl Bridge {
         send(&mut self.backend.input, initialize).await?;
         let mut initialized = false;
         let startup = tokio::time::sleep(Duration::from_secs(15));
-        tokio::pin!(startup);
+        let target = self.target.clone();
+        let retired = target.retired();
+        tokio::pin!(startup, retired);
         loop {
             let mut message = tokio::select! {
+                _ = &mut retired => {
+                    self.emit(json!({"type":"event","event":"terminated"})).await?;
+                    return Ok(None);
+                }
                 _ = &mut startup, if !initialized => {
                     self.emit(error_packet(launch, "Debugger initialization timed out")).await?;
                     return Ok(None);
@@ -251,7 +266,18 @@ impl Bridge {
                 "type":"request", "command":"disconnect","seq":self.last_request.saturating_add(1),
             })
         });
-        let owned = self.target.disconnect(&mut request)?;
+        let mut owned = self.target.disconnect(&mut request)?;
+        if let Some(session) = &owned {
+            // Keep LLDB and its console alive while a running Host reaps
+            // Delve and DCP. A paused Host needs the detach below first.
+            if matches!(
+                timeout(Duration::from_millis(500), session.stop()).await,
+                Ok(Ok(()))
+            ) {
+                let _ = timeout(Duration::from_secs(3), session.wait_for_cleanup()).await;
+                owned = None;
+            }
+        }
         let drain = async {
             send(&mut self.backend.input, &request).await?;
             while let Some(message) = self.backend.output.recv().await {

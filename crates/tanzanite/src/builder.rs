@@ -27,6 +27,8 @@ pub struct ResourceBuilder {
 pub(crate) struct AppDraft {
     pub(crate) model: AppModel,
     pub(crate) preparations: BTreeMap<String, ProcessPreparation>,
+    #[cfg(feature = "go")]
+    pub(crate) go_apps: BTreeMap<String, crate::GoApp>,
     #[cfg(any(
         feature = "turbo",
         feature = "pnpm",
@@ -261,6 +263,7 @@ impl<K> From<&Resource<'_, K>> for ServiceReference {
 impl Resource<'_, Process> {
     #[cfg(any(
         feature = "rust",
+        feature = "go",
         feature = "javascript",
         feature = "python",
         feature = "pnpm",

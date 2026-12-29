@@ -51,11 +51,11 @@ export class ApplicationSession implements vscode.DebugAdapter {
         );
     }
 
-    // Without the Python extension, VS Code can speak DAP to debugpy's
-    // existing server directly. Only use the listener reported by this run.
-    pythonPort(id: string): number | undefined {
+    // VS Code speaks DAP directly to Delve and, without the Python extension,
+    // debugpy. Only use the listener reported by this run.
+    dapPort(id: string): number | undefined {
         const info = this.generations.get(id)?.debug;
-        if (info?.adapter === 'debugpy') return info.port;
+        if (info?.adapter === 'debugpy' || info?.adapter === 'delve') return info.port;
     }
 
     private event(event: string, body?: object) {
@@ -112,9 +112,10 @@ export class ApplicationSession implements vscode.DebugAdapter {
     }
 
     private async launch() {
-        const { manifestPath, runtime, bin, lldbPath, stopOnEntry, args, env } = this.parent.configuration;
+        const { manifestPath, runtime, bin, lldbPath, dlvPath, stopOnEntry, args, env } = this.parent.configuration;
         const { workspace } = await project(this.folder.uri.fsPath, manifestPath, this.controller.signal);
         const vars = { ...env };
+        if (dlvPath) vars.TANZANITE_DLV_PATH = dlvPath;
         const installed = python();
         if (installed && vars.TANZANITE_DEBUGPY_PATH === undefined && !process.env.TANZANITE_DEBUGPY_PATH) {
             const libs = path.join(installed.extensionPath, 'bundled', 'libs');
@@ -151,7 +152,7 @@ export class ApplicationSession implements vscode.DebugAdapter {
         } catch (error) {
             if (!this.generations.get(target.debug.id) || this.controller.signal.aborted) return;
             this.report(`Unable to attach to ${target.name}. ${String(error)}`);
-            // Node and Python are waiting at startup. Don't leave an
+            // Go, Node and Python are waiting at startup. Don't leave an
             // application running indefinitely with its dependencies blocked.
             if (target.debug.adapter !== 'lldb') await this.stop();
         }

@@ -1,16 +1,17 @@
 # Debug a Host and its services in Zed and VS Code
 
-Launch **Tanzanite** once to set breakpoints in the Host and its local Rust, Node.js and Python services. Each editor starts an application session with one child for the Host and one for each supported running replica. Restarting a resource replaces its debug session while the other debuggers stay attached.
+Launch **Tanzanite** once to set breakpoints in the Host and its local Rust, Go, Node.js and Python services. Each editor starts an application session with one child for the Host and one for each supported running replica. Restarting a resource replaces its debug session while the other debuggers stay attached.
 
 The [editor extensions](../extensions/README.md) use the Host API directly. Rust DCP and Microsoft DCP keep managing services, their public endpoints, environment, logs and shutdown. The CLI is optional.
 
 ## Use the existing resource declarations
 
-Enable the `rust`, `javascript` and `python` features on the Host for this example. The same declarations work for normal runs and both editors.
+Enable the `rust`, `go`, `javascript` and `python` features on the Host for this example. The same declarations work for normal runs and both editors.
 
 ```rust
 let host = tanzanite::Host::new();
 host.add_rust_app("api", "../api/Cargo.toml");
+host.add_go_app("catalog", "../catalog")?;
 host.add_node_app("web", "../web", "server.js")?;
 host.add_python_app("worker", "../worker", "worker.py")?;
 host.build()?.run().await?;
@@ -36,6 +37,7 @@ Neither editor needs a global adapter override, Tanzanite CLI or separate LLDB e
 | Resource | VS Code | Zed |
 | --- | --- | --- |
 | Host and `add_rust_app` | LLVM [lldb-dap](https://lldb.llvm.org/use/lldbdap.html) | LLVM lldb-dap |
+| `add_go_app` | Go SDK and [Delve](https://github.com/go-delve/delve/blob/master/Documentation/installation/README.md) (`dlv`) | Go SDK and Delve (`dlv`) |
 | `add_node_app` and Node.js package scripts | Node.js and the built-in [JavaScript debugger](https://code.visualstudio.com/docs/nodejs/nodejs-debugging) | Node.js and the standalone [vscode-js-debug](https://github.com/microsoft/vscode-js-debug/releases) server. The adapter checks the [Zed JavaScript debugger](https://zed.dev/docs/languages/javascript) cache and `js-debug-adapter` on PATH. If needed, set `jsDebugPath` to the absolute path of `js-debug/src/dapDebugServer.js`. |
 | `add_python_app` and `add_python_module` | The Python Debugger extension or [debugpy](https://github.com/microsoft/debugpy) in the selected Python environment | Install debugpy in the selected interpreter or use Zed's cached Debugpy. Set `debugpyPath` to a directory containing the `debugpy/` package if needed. |
 
@@ -44,6 +46,14 @@ The Host prefers the Python project's debugpy installation. If it cannot find de
 Node.js and Python wait for the editor before running application code. A package script such as `add_javascript_app("web", "../web", "dev")` attaches to the first eligible Node.js process. For a tool that starts several independent services, declare each service separately to get individual sessions. Bun, arbitrary `add_process` commands and containers do not receive automatic source debuggers.
 
 LLDB launches the Host and attaches to Rust services after DCP reports their PIDs. A short-lived service can finish before attach, and a breakpoint very early in Rust service startup may be missed.
+
+## Debug Go services
+
+Open [Hello Go](../examples/hello-go/README.md) with a Host and extension built from this checkout. Set a breakpoint in `web/main.go`, launch Tanzanite and open the web endpoint. Both editors connect directly to [Delve over DAP](https://github.com/go-delve/delve/blob/master/Documentation/api/dap/README.md). No additional Go editor extension is required.
+
+The Host builds the main package with `-gcflags="all=-N -l"` and starts each replica under `dlv exec`. Delve waits for the editor before executing application code. If the Host cannot find `dlv`, it prints a warning and launches the service normally. Resource restarts reuse the binary and open a new debugging session. Restart the Host to rebuild after editing Go source. Disconnecting a single-client Delve session stops the Go process it launched.
+
+Go startup tasks declared with `.run_to_completion()` run directly so the Host can check their exit codes before starting dependent services.
 
 ## Debug workspace apps
 
@@ -101,6 +111,7 @@ Set `"runtime": "microsoft"` in the same profile to use Microsoft DCP. Both exte
 | `request` | Both | `launch` builds and starts a Host. `attach` connects to an existing target. |
 | `manifestPath` | Both | Path to a Cargo.toml relative to the opened folder or absolute. Set it to the specific Host package in a workspace with multiple Hosts. |
 | `lldbPath`, `stopOnEntry` | Both | Choose the LLVM executable and optionally break immediately. |
+| `dlvPath` | Launch | Absolute path to Delve. You can also set `TANZANITE_DLV_PATH` or put `dlv` on `PATH`. |
 | `bin`, `args`, `env` | Launch | Choose a binary, pass string arguments and supply Host environment variables. |
 | `runtime` | Launch | Select `rust` or `microsoft`. Omit it to use the Host and environment defaults. |
 | `resource` | Attach | Omit for the Host. Use an exact process or replica name, such as `web` or `worker-1`. |
@@ -130,7 +141,7 @@ An editor launch with two local services can return this snapshot.
 
 `program` is a display name. A replica's `name` identifies its instance and `resource` identifies its group. The Host reports local running process IDs, including running tasks, and drops stale PIDs during lifecycle changes. Attach resolves the PID again after selection. The response excludes arguments, paths, environment values, tokens and container PIDs.
 
-The optional `debug` object is scoped to the editor's run ID. Its `id` changes on each launch of a replica, even if the OS reuses a PID or port. The `lldb` adapter uses the reported PID. On macOS a supervisor keeps DCP's process tracking stable while LLDB traces the Rust service, so this PID can differ from the one on the resource dashboard. The `node` and `debugpy` adapters use OS-assigned ports on `127.0.0.1`. The Host publishes a port only when the debugger is listening, including while a restarted service is waiting to pass a health check.
+The optional `debug` object is scoped to the editor's run ID. Its `id` changes on each launch of a replica, even if the OS reuses a PID or port. The `lldb` adapter uses the reported PID. On macOS a supervisor keeps DCP's process tracking stable while LLDB traces the Rust service, so this PID can differ from the one on the resource dashboard. The `node`, `debugpy` and `delve` adapters use OS-assigned ports on `127.0.0.1`. For Go debugging, the PID belongs to Delve. The Host publishes a port only when the debugger is listening, including while a restarted service is waiting to pass a health check.
 
 ## Troubleshooting
 
@@ -182,6 +193,13 @@ For the Zed multi-session adapter test, use Python 3.11+ with debugpy, Node.js, 
 ```sh
 python3 scripts/check_polyglot_dap.py --runtime rust
 python3 scripts/check_polyglot_dap.py --runtime microsoft
+```
+
+For Go, use Python 3.11+, LLDB, Go 1.22+ and Delve. The test checks a local variable at a Go breakpoint before and after a restart. Use the same `check_go_dap.fixture` helper for the VS Code extension host test.
+
+```sh
+python3 -B scripts/check_go_dap.py --runtime rust
+python3 -B scripts/check_go_dap.py --runtime microsoft
 ```
 
 For the monorepo test, use the same JavaScript debugger and LLDB with pnpm 12 and Turbo 2.10 or later. Set `TANZANITE_TEST_TURBO` to an absolute path if Turbo is outside `PATH`. The test checks a single workspace install, two app breakpoints after shared prerequisite builds, and both app restarts.

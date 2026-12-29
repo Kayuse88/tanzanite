@@ -88,6 +88,7 @@ fn add_accepts_only_individual_integrations() -> Result<()> {
     let manifest = root.join("host/Cargo.toml");
     let original = fs::read_to_string(&manifest)?;
     let integrations = [
+        "go",
         "javascript",
         "pnpm",
         "bun",

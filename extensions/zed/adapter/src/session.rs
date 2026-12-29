@@ -135,6 +135,7 @@ struct DebugInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
     Rust(u32),
+    Go(u16),
     Python(u16),
     JavaScript(u16),
 }
@@ -147,6 +148,7 @@ impl Target {
         }
         match (self.language.as_str(), info.adapter.as_str(), info.port) {
             ("rust", "lldb", None) => Some(Backend::Rust(self.pid.get())),
+            ("go", "delve", Some(port)) => Some(Backend::Go(port.get())),
             ("python", "debugpy", Some(port)) => Some(Backend::Python(port.get())),
             ("javascript", "node", Some(port)) => Some(Backend::JavaScript(port.get())),
             _ => None,
@@ -183,6 +185,14 @@ impl Session {
             if owned(&self.workspace, &self.run_id)?.is_some() {
                 return Err(error);
             }
+        }
+        Ok(())
+    }
+
+    pub async fn wait_for_cleanup(&self) -> Result<()> {
+        // The Host removes its descriptor after the runtime finishes shutdown.
+        while owned(&self.workspace, &self.run_id)?.is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
         Ok(())
     }
@@ -318,6 +328,7 @@ mod tests {
         let rust = Uuid::new_v4().to_string();
         let js = Uuid::new_v4().to_string();
         let py = Uuid::new_v4().to_string();
+        let go = Uuid::new_v4().to_string();
         let snapshot: Snapshot = serde_json::from_value(json!({
             "version": 1, "run_id": "test", "targets": [
                 {"kind":"host", "name":"host", "language":"rust", "pid":1, "program":"demo"},
@@ -329,10 +340,19 @@ mod tests {
                     "debug":{"id":py, "adapter":"debugpy", "port":9000}},
                 {"kind":"process", "name":"other", "resource":"other", "language":"python", "pid":5, "program":"other",
                     "debug":{"id":Uuid::new_v4().to_string(), "adapter":"node", "port":8000}},
-                {"kind":"process", "name":"manual", "resource":"manual", "language":"rust", "pid":6, "program":"manual"}
+                {"kind":"process", "name":"manual", "resource":"manual", "language":"rust", "pid":6, "program":"manual"},
+                {"kind":"process", "name":"worker", "resource":"worker", "language":"go", "pid":7, "program":"dlv",
+                    "debug":{"id":go, "adapter":"delve", "port":12345}},
+                {"kind":"process", "name":"missing", "resource":"missing", "language":"go", "pid":8, "program":"dlv",
+                    "debug":{"id":Uuid::new_v4().to_string(), "adapter":"delve"}},
+                {"kind":"process", "name":"wrong", "resource":"wrong", "language":"rust", "pid":9, "program":"wrong",
+                    "debug":{"id":Uuid::new_v4().to_string(), "adapter":"delve", "port":12345}}
             ]
         })).unwrap();
-        assert_eq!(snapshot.resources().count(), 3);
+        assert_eq!(snapshot.resources().count(), 4);
+        assert_eq!(snapshot.backend("worker", &go).unwrap(), Backend::Go(12345));
+        assert!(snapshot.backend("worker", &rust).is_err());
+        assert!(snapshot.select(Some("worker")).is_err());
         assert_eq!(snapshot.backend("api-2", &rust).unwrap(), Backend::Rust(2));
         assert_eq!(
             snapshot.backend("web", &js).unwrap(),
