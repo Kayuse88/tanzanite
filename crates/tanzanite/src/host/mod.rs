@@ -112,6 +112,7 @@ impl Host {
             ))]
             workspaces: draft.workspaces,
             debug_languages: draft.debug_languages,
+            publish_args: draft.publish_args,
         })
     }
 
@@ -151,6 +152,7 @@ pub struct Application {
     ))]
     workspaces: crate::integrations::workspace::Workspaces,
     debug_languages: BTreeMap<String, &'static str>,
+    publish_args: BTreeMap<String, crate::builder::PublishArgs>,
 }
 
 impl Application {

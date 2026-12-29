@@ -141,7 +141,7 @@ impl ResourceBuilder {
         if script.starts_with('-') {
             process.arg("--");
         }
-        Ok(process.arg(script))
+        Ok(process.arg(script).local_launcher())
     }
 
     /// Run an installed binary with `bun x --no-install`. Select the package
@@ -167,7 +167,8 @@ impl ResourceBuilder {
             .process(self, name, &command)?
             .arg("x")
             .arg("--no-install")
-            .arg(command))
+            .arg(command)
+            .local_launcher())
     }
 }
 

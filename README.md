@@ -660,7 +660,7 @@ Turbo 2.10 and later pass through `pnpm_config_verify_deps_before_run` by defaul
 ## Test and publish an application
 
 - Run [`tanzanite add testing`](docs/services.md#write-integration-tests) to enable the `testing` feature in dev-dependencies. Use `tanzanite::testing::TestApp` for an isolated Host with status, logs, an HTTP client, resource controls and explicit teardown.
-- Run `tanzanite publish` to generate `artifacts/compose/compose.yaml` and `.env.example` without launching the application or resolving credentials. Processes require `.publish_image(...)` or `.publish_dockerfile(...)`.
+- Run `tanzanite publish` to generate `artifacts/compose/compose.yaml` and `.env.example` without launching the application or resolving credentials. Processes require `.publish_image(...)` or `.publish_dockerfile(...)`. To use different arguments in the container, set [`.publish_args(...)`](docs/compose.md#choose-process-arguments).
 - Check the generated configuration with `tanzanite deploy --dry-run`. Run `tanzanite deploy` to build and start the project in the selected Docker context. Use `tanzanite down` to remove the deployment and keep its data volumes. See the [Compose guide](docs/compose.md) for inputs, readiness and cleanup.
 
 ## Workspace

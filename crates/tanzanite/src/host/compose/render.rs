@@ -3,6 +3,7 @@ use std::{
     path::Path,
 };
 
+use crate::builder::PublishArgs;
 use crate::{
     AppModel, ContainerLifetime, DockerBuild, EndpointSpec, EndpointTarget, EnvValue, HealthCheck,
     MountSource, ResourceKindSpec, ResourceLifecycle, ResourceSpec,
@@ -12,7 +13,8 @@ use serde_json::{json, Value};
 
 use super::{literal, Inputs};
 
-pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result<Value> {
+pub(super) fn document(app: &crate::Application, host: &Path, inputs: &Inputs) -> Result<Value> {
+    let model = app.model();
     let mut doc =
         json!({"name":format!("tanzanite-{}",crate::session::host_id(host)), "services":{}});
     let mut ports = BTreeMap::new();
@@ -56,6 +58,7 @@ pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result
     }
     let ctx = ContextData {
         model,
+        publish_args: &app.publish_args,
         host,
         inputs,
         ports,
@@ -115,6 +118,7 @@ pub(super) fn document(model: &AppModel, host: &Path, inputs: &Inputs) -> Result
 
 struct ContextData<'a> {
     model: &'a AppModel,
+    publish_args: &'a BTreeMap<String, PublishArgs>,
     host: &'a Path,
     inputs: &'a Inputs,
     ports: BTreeMap<(&'a str, &'a str), (u16, &'a EndpointSpec)>,
@@ -124,7 +128,7 @@ struct ContextData<'a> {
 impl ContextData<'_> {
     fn service(&self, spec: &ResourceSpec, doc: &mut Value) -> Result<Value> {
         let mut svc = json!({});
-        let args = match &spec.kind {
+        let args: &[String] = match &spec.kind {
             ResourceKindSpec::Process { args, .. } => {
                 if let Some(image) = &spec.publish_image {
                     svc["image"] = json!(literal(image));
@@ -144,7 +148,14 @@ impl ContextData<'_> {
                     "process '{}' needs publish_image() or publish_dockerfile() for Compose",
                     spec.name
                 );
-                args
+                match self
+                    .publish_args
+                    .get(&spec.name)
+                    .unwrap_or(&PublishArgs::SkipLauncher(0))
+                {
+                    PublishArgs::SkipLauncher(count) => &args[*count..],
+                    PublishArgs::Replace(command) => command,
+                }
             }
             ResourceKindSpec::Container { image, options } => {
                 if let Some(settings) = &options.build {

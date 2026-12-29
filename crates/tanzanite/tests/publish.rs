@@ -3,6 +3,163 @@ use serde_json::Value;
 use std::fs;
 use tanzanite::Host;
 
+#[cfg(all(feature = "javascript", feature = "python"))]
+#[test]
+fn script_launchers_are_local_and_only_application_args_reach_compose() -> Result<()> {
+    let dir = tempfile::Builder::new()
+        .prefix("local project ")
+        .tempdir()?;
+    let root = dir.path();
+    fs::write(root.join("server.js"), "")?;
+    fs::write(root.join("worker.py"), "")?;
+    fs::write(root.join("Dockerfile"), "FROM scratch\n")?;
+    let host = Host::new();
+    host.add_node_app("web", root, "server.js")?
+        .publish_image("example/web");
+    host.add_python_app("worker", root, "worker.py")?
+        .publish_image("example/worker");
+    host.add_python_module("jobs", root, "jobs.main")?
+        .arg("--queue")
+        .publish_image("example/jobs")
+        .args(["two words", "$LITERAL"]);
+    host.add_node_app("api", root, "server.js")?
+        .publish_dockerfile(root)
+        .args(["--", "/app/config.json"]);
+    let app = host.build()?;
+    let yaml = fs::read_to_string(app.publish(root.join("out"))?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    let services = &doc["services"];
+    for name in ["web", "worker"] {
+        assert!(services[name].get("command").is_none(), "{name}");
+    }
+    assert_eq!(
+        services["jobs"]["command"],
+        serde_json::json!(["--queue", "two words", "$$LITERAL"])
+    );
+    assert_eq!(
+        services["api"]["command"],
+        serde_json::json!(["--", "/app/config.json"])
+    );
+    assert!(!yaml.contains("server.js") && !yaml.contains("worker.py"));
+    // Publishing must leave the full local invocation intact.
+    let tanzanite::ResourceKindSpec::Process { args, .. } = &app.model().resources[0].kind else {
+        panic!("expected a process");
+    };
+    assert_eq!(args, &["--", root.join("server.js").to_str().unwrap()]);
+    Ok(())
+}
+
+#[cfg(all(
+    feature = "javascript",
+    feature = "pnpm",
+    feature = "bun",
+    feature = "yarn",
+    feature = "turbo"
+))]
+#[test]
+fn package_runner_options_and_workspace_filters_stay_local() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"scripts":{"dev":"node server.js"}}"#,
+    )?;
+    fs::write(root.join("pnpm-workspace.yaml"), "packages: []\n")?;
+    fs::write(root.join("turbo.json"), "{}")?;
+    let host = Host::new();
+    let npm = host
+        .add_workspace("frontend", root)?
+        .package_manager(tanzanite::PackageManager::Npm);
+    let yarn = tanzanite::YarnWorkspace::new(root)
+        .executable(".yarn/yarn.cjs")
+        .package("@demo/web");
+    for process in [
+        host.add_javascript_app("node", root, "dev")?,
+        npm.add_app("npm", "@demo/web")?,
+        host.add_pnpm_script(
+            "pnpm",
+            tanzanite::PnpmWorkspace::new(root).filter("@demo/web"),
+            "dev",
+        )?,
+        host.add_pnpm_exec("pnpm-exec", root, "vite")?,
+        host.add_yarn_script("yarn", yarn, "dev")?,
+        host.add_bun_script("bun", root, "dev")?,
+        host.add_bun_exec("bun-exec", root, "vite")?,
+        host.add_turbo_task(
+            "turbo",
+            tanzanite::TurboWorkspace::new(root).filter("@demo/web"),
+            "dev",
+        )?,
+        host.add_turbo_build("build", root, "build")?,
+    ] {
+        process.publish_image("example/app").arg("user argument");
+    }
+    let yaml = fs::read_to_string(host.build()?.publish(root.join("out"))?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    for (name, service) in doc["services"].as_object().unwrap() {
+        assert_eq!(
+            service["command"],
+            serde_json::json!(["user argument"]),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn explicit_process_arguments_are_never_guessed_from_the_executable_or_path() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    host.add_process("web", "node")
+        .args(["--", "/app/server.js"])
+        .publish_image("example/web")
+        .arg("two words");
+    let yaml = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    assert_eq!(
+        doc["services"]["web"]["command"],
+        serde_json::json!(["--", "/app/server.js", "two words"])
+    );
+    Ok(())
+}
+
+#[test]
+fn publish_args_replace_the_command_independently_of_local_arguments() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    host.add_process("api", "node")
+        .arg("--watch")
+        .publish_args(["/app/server.js", "two words", "$literal"])
+        .publish_image("example/api")
+        .arg("dev.js");
+    host.add_process("worker", "python")
+        .arg("dev.py")
+        .publish_image("example/worker")
+        .publish_args(Vec::<String>::new());
+    let app = host.build()?;
+    let yaml = fs::read_to_string(app.publish(dir.path())?)?;
+    let doc: Value = serde_yaml::from_str(&yaml)?;
+    assert_eq!(
+        doc["services"]["api"]["command"],
+        serde_json::json!(["/app/server.js", "two words", "$$literal"])
+    );
+    assert!(doc["services"]["worker"].get("command").is_none());
+    let tanzanite::ResourceKindSpec::Process { args, .. } = &app.model().resources[0].kind else {
+        panic!("expected a process");
+    };
+    assert_eq!(args, &["--watch", "dev.js"]);
+    Ok(())
+}
+
+#[test]
+fn publish_args_reject_nul_characters() {
+    let host = Host::new();
+    host.add_process("api", "node")
+        .publish_image("example/api")
+        .publish_args(["invalid\0arg"]);
+    assert!(host.build().unwrap_err().to_string().contains("NUL"));
+}
+
 #[cfg(all(feature = "postgres", feature = "redis"))]
 #[test]
 fn compose_exports_symbolic_inputs_and_database_dependencies() -> Result<()> {

@@ -33,7 +33,8 @@ impl ResourceBuilder {
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg("--")
-            .arg(argument))
+            .arg(argument)
+            .local_launcher())
     }
 
     /// Run a script from the project's own `package.json` using Node.js 22+.
@@ -80,7 +81,8 @@ impl ResourceBuilder {
             .env_style(crate::EnvStyle::Portable)
             .cwd(directory)
             .arg(format!("--run={script}"))
-            .arg("--"))
+            .arg("--")
+            .local_launcher())
     }
 }
 

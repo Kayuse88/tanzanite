@@ -42,11 +42,28 @@ host.add_process("web", "./web")
 
 During local development, `add_dockerfile` builds the image through Microsoft DCP or the Rust runtime’s Docker or Podman CLI. The context is relative to the Host package. A custom Dockerfile is relative to its context. Pass only public values to `build_arg` because image history can expose arguments.
 
-To publish a local process, choose `.publish_image("registry.example.com/team/api:1")` or `.publish_dockerfile("../api")`. The image must supply its own entrypoint and listen on a container interface. The publisher passes declared arguments in order. A dynamic process endpoint receives a deterministic target port starting at 8080. Docker binds published ports to loopback and chooses a free port by default. Internal clients use Compose service names and target ports. The [environment variable names](services.md#environment-variables-by-consumer) match local development. For example, `web` receives `API_URL` and `API_HTTP_URL` with the value `http://api:8080`.
+To publish a local process, choose `.publish_image("registry.example.com/team/api:1")` or `.publish_dockerfile("../api")`. The image must supply its own entrypoint and listen on a container interface. A dynamic process endpoint receives a deterministic target port starting at 8080. Docker binds published ports to loopback and chooses a free port by default. Internal clients use Compose service names and target ports. The [environment variable names](services.md#environment-variables-by-consumer) match local development. For example, `web` receives `API_URL` and `API_HTTP_URL` with the value `http://api:8080`.
 
 [Kafka](services.md#kafka) needs its published port before startup to advertise the same address to clients. For `host.add_kafka("events")`, Compose binds `127.0.0.1:9092` by default. Override it with `TANZANITE_PORT_EVENTS_KAFKA=29092` when running Compose or `tanzanite deploy`. Additional brokers default to successive host ports. Container clients always receive the internal bootstrap address, such as `events:19092`.
 
 The generated Compose project uses a name derived from the Host directory. Build contexts and bind mounts are resolved on the machine running the publisher. Keep them available when running Compose. Exact named volumes retain their engine names, while integration data volumes are scoped to the Compose project.
+
+### Choose process arguments
+
+By default the publisher forwards only arguments you add with `.arg()` or `.args()`, in order. Node.js and Python script paths, interpreter flags, package manager commands and workspace filters supplied by integrations stay local. Without explicit arguments, Compose omits `command` and the image keeps its default `CMD`.
+
+Use `.publish_args(...)` to replace the entire Compose `command` independently of the local arguments. For example, an image with `ENTRYPOINT ["node"]` can run a compiled script in the container while the local script accepts a `--watch` argument.
+
+```rust
+host.add_node_app("web", "../web", "dev.js")?
+    .arg("--watch")
+    .publish_image("example/web:1")
+    .publish_args(["/app/dist/server.js", "--production"]);
+```
+
+Each value is a separate argument. An empty override such as `.publish_args(Vec::<String>::new())` keeps the image's default command even when the local process has explicit arguments. Container resources continue to use `.entrypoint()` and `.args()`.
+
+If an existing image relied on a launcher supplied by an integration, move that command into the image or set it explicitly with `.publish_args(...)`. For example, use `.publish_args(["-m", "jobs.main"])` with an image whose entrypoint is `python`.
 
 ## Readiness and scaling
 

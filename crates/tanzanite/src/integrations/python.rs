@@ -169,7 +169,8 @@ impl ResourceBuilder {
             .cwd(directory)
             .arg("-u")
             .arg("--")
-            .arg(argument))
+            .arg(argument)
+            .local_launcher())
     }
 
     /// Run an importable module with `python -m`. Python resolves the module at
@@ -196,7 +197,8 @@ impl ResourceBuilder {
             .cwd(directory)
             .arg("-u")
             .arg("-m")
-            .arg(module))
+            .arg(module)
+            .local_launcher())
     }
 }
 

@@ -23,6 +23,13 @@ pub struct ResourceBuilder {
     draft: Mutex<AppDraft>,
 }
 
+// The local process always keeps its full argv. Only Compose applies this policy.
+#[cfg(feature = "host")]
+pub(crate) enum PublishArgs {
+    SkipLauncher(usize),
+    Replace(Vec<String>),
+}
+
 #[derive(Default)]
 pub(crate) struct AppDraft {
     pub(crate) model: AppModel,
@@ -40,6 +47,8 @@ pub(crate) struct AppDraft {
     // Keep integration hints out of the public model and out of workload environments.
     #[cfg(feature = "host")]
     pub(crate) debug_languages: BTreeMap<String, &'static str>,
+    #[cfg(feature = "host")]
+    pub(crate) publish_args: BTreeMap<String, PublishArgs>,
     // A scheme override can precede the declaration of its endpoint.
     pending_schemes: BTreeMap<(ResourceId, String), String>,
 }
@@ -190,6 +199,15 @@ impl ResourceBuilder {
 
     pub fn validate(&self) -> Result<()> {
         let draft = self.draft();
+        #[cfg(feature = "host")]
+        for (name, policy) in &draft.publish_args {
+            if let PublishArgs::Replace(args) = policy {
+                ensure!(
+                    args.iter().all(|arg| !arg.contains('\0')),
+                    "invalid publish argument on '{name}': arguments cannot contain NUL"
+                );
+            }
+        }
         if let Some((id, endpoint)) = draft.pending_schemes.keys().next() {
             bail!(
                 "scheme override references unknown endpoint '{}.{endpoint}'",
@@ -261,6 +279,30 @@ impl<K> From<&Resource<'_, K>> for ServiceReference {
 }
 
 impl Resource<'_, Process> {
+    // Call once after an integration has assembled its launcher, before the
+    // caller can append application arguments. Never infer this from argv text.
+    #[cfg(any(
+        feature = "javascript",
+        feature = "python",
+        feature = "pnpm",
+        feature = "bun",
+        feature = "yarn",
+        feature = "turbo"
+    ))]
+    pub(crate) fn local_launcher(self) -> Self {
+        let mut draft = self.builder.draft();
+        let spec = &draft.model.resources[self.id.0];
+        let ResourceKindSpec::Process { args, .. } = &spec.kind else {
+            unreachable!("process handle must refer to a process")
+        };
+        let name = spec.name.clone();
+        let count = args.len();
+        draft
+            .publish_args
+            .insert(name, PublishArgs::SkipLauncher(count));
+        self
+    }
+
     #[cfg(any(
         feature = "rust",
         feature = "go",
@@ -295,6 +337,18 @@ impl Resource<'_, Process> {
     pub fn publish_dockerfile(self, context: impl Into<PathBuf>) -> Self {
         let context = context.into();
         self.update(|r| r.publish_dockerfile = Some(context))
+    }
+
+    /// Replace the Compose `command` for this process without changing its local invocation.
+    /// By default only explicit `.arg()` and `.args()` values are forwarded. An empty
+    /// list keeps the image's default command. The image supplies the entrypoint.
+    #[cfg(feature = "host")]
+    pub fn publish_args(self, values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let args = values.into_iter().map(Into::into).collect();
+        let mut draft = self.builder.draft();
+        let name = draft.model.resources[self.id.0].name.clone();
+        draft.publish_args.insert(name, PublishArgs::Replace(args));
+        self
     }
 
     /// Run once and stop startup on a nonzero exit. Tasks without incoming or

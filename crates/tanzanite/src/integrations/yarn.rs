@@ -137,7 +137,7 @@ impl YarnWorkspace {
         if let Some(package) = self.package {
             resource.arg("workspace").arg("--").arg(package);
         }
-        Ok(resource.arg(verb).arg("--").arg(target))
+        Ok(resource.arg(verb).arg("--").arg(target).local_launcher())
     }
 }
 

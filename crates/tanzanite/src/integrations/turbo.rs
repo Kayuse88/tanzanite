@@ -237,7 +237,7 @@ impl ResourceBuilder {
         for arg in args {
             resource.arg(arg);
         }
-        Ok(resource.arg("--"))
+        Ok(resource.arg("--").local_launcher())
     }
 
     /// Run a finite Turbo task once per Host run. A build with no dependencies

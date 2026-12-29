@@ -15,7 +15,7 @@ use crate::{host::parameters::Parameters, Application};
 pub(super) fn publish(app: &Application, output: &Path) -> Result<PathBuf> {
     let host = crate::host_path(".")?.canonicalize()?;
     let inputs = Inputs::new(&app.model)?;
-    let doc = render::document(&app.model, &host, &inputs)?;
+    let doc = render::document(app, &host, &inputs)?;
     let yaml = format!("{HEADER}{}", serde_yaml::to_string(&doc)?);
     fs::create_dir_all(output)?;
     let compose = output.join("compose.yaml");

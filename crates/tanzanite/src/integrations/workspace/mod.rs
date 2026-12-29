@@ -396,7 +396,8 @@ impl<'a> Workspace<'a> {
                     .arg(format!("--workspace={package}"))
                     .arg("run")
                     .arg(task)
-                    .arg("--"))
+                    .arg("--")
+                    .local_launcher())
             }
             #[cfg(not(all(
                 feature = "pnpm",

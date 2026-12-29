@@ -132,7 +132,7 @@ impl PnpmWorkspace {
         if target.starts_with('-') {
             resource.arg("--");
         }
-        Ok(resource.arg(target))
+        Ok(resource.arg(target).local_launcher())
     }
 }
 
