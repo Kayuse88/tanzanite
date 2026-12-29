@@ -68,6 +68,44 @@ A running Host with one service returns a snapshot like this.
 - **Unresolved breakpoint** — Confirm that the binary has debug symbols and matches the source. The Host and service run in separate processes.
 - **Language support** — The extensions debug Rust and native binaries. JavaScript and Python integrations report language hints in the API and require their respective source debuggers. A generic `add_process` target is treated as native, so LLDB on a script runner inspects the runner itself.
 
+## Attach to Node.js and Python
+
+The Host reports `javascript` and `python` as language hints. The Tanzanite profiles use LLDB, so their target pickers only offer Rust and native processes. To debug scripts, run the service with its own debugger enabled and use a separate language-specific attach profile. The Host can keep running.
+
+For local development, enable the `javascript` and `python` features on the Host. Install `debugpy` in the Python environment selected for the worker. Use the following declarations in place of the normal ones for the services you want to debug.
+
+```rust
+host.add_node_app("web", "../web", "server.js")?
+    .env("NODE_OPTIONS", "--inspect=127.0.0.1:9229");
+
+host.add_python_module("worker", "../worker", "debugpy")?
+    .args(["--listen", "127.0.0.1:5678", "worker.py"]);
+```
+
+Use a unique loopback port for each process. For startup breakpoints, change `--inspect` to `--inspect-brk` or insert `"--wait-for-client"` before `"worker.py"`. Attach promptly if the paused service has readiness checks. Keep the debug ports out of published endpoints and production configurations.
+
+In VS Code, add these entries to the `configurations` array in `.vscode/launch.json`. Use the [Node.js debugger](https://code.visualstudio.com/docs/nodejs/nodejs-debugging#_attaching-to-nodejs) and the Python Debugger extension for [debugpy](https://github.com/microsoft/debugpy#debugpy-cli-usage).
+
+```json
+[
+  {
+    "name": "Attach to web",
+    "type": "node",
+    "request": "attach",
+    "address": "127.0.0.1",
+    "port": 9229
+  },
+  {
+    "name": "Attach to worker",
+    "type": "debugpy",
+    "request": "attach",
+    "connect": { "host": "127.0.0.1", "port": 5678 }
+  }
+]
+```
+
+In Zed, use a separate [debug task](https://zed.dev/docs/debugger) for the [JavaScript](https://zed.dev/docs/languages/javascript) or [Debugpy](https://zed.dev/docs/languages/python) adapter. Choose an attach request for the corresponding local port. The Tanzanite adapter does not forward Inspector or debugpy traffic.
+
 ## Optional CLI adapter
 
 Existing CLI-based profiles still work. From this checkout, use the commands below to generate them. Append `--print` to review or merge entries with existing settings. The published 0.5.1 CLI predates these commands.

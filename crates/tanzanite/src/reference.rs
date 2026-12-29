@@ -48,6 +48,8 @@ pub enum ConnectionKind {
     Generic,
     Database,
     Redis,
+    /// A MongoDB URI with the selected database and authentication source.
+    MongoDb,
     /// An authenticated AMQP URI.
     RabbitMq,
     /// A bootstrap address in `host:port` format.
@@ -60,6 +62,7 @@ impl ConnectionKind {
             Self::Generic => "URL",
             Self::Database => "DATABASE_URL",
             Self::Redis => "REDIS_URL",
+            Self::MongoDb => "MONGODB_URL",
             Self::RabbitMq => "RABBITMQ_URL",
             Self::Kafka => "KAFKA_BOOTSTRAP_SERVERS",
         }
@@ -190,7 +193,12 @@ impl ResourceSpec {
             return None;
         }
         let base = self.connection_string.as_ref()?;
-        Some(crate::expr!(base, name).into())
+        // MongoDB otherwise authenticates against the selected database,
+        // while the image creates the initial user in admin.
+        Some(match self.connection_kind {
+            ConnectionKind::MongoDb => crate::expr!(base, name, "?authSource=admin").into(),
+            _ => crate::expr!(base, name).into(),
+        })
     }
 
     pub(super) fn validate_connection_string(&self) -> Result<()> {
@@ -284,7 +292,7 @@ impl AppModel {
             let value = target
                 .database_connection(db)
                 .with_context(|| format!("unknown database '{db}' on '{provider}'"))?;
-            return Ok(Export::Connection(ConnectionKind::Database, value));
+            return Ok(Export::Connection(target.connection_kind, value));
         }
         if let Some(endpoint) = &reference.endpoint {
             let selected = target

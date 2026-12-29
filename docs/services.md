@@ -28,8 +28,9 @@ Enable only the integrations your Host uses. Each command adds one feature to th
 | Redis | `tanzanite add redis` | `redis` | `add_redis` |
 | PostgreSQL | `tanzanite add postgres` | `postgres` | `add_postgres` |
 | MySQL | `tanzanite add mysql` | `mysql` | `add_mysql` |
+| [MongoDB](#mongodb) | `tanzanite add mongodb` | `mongodb` | `add_mongodb` |
 
-The following Host uses all three services and a Rust API.
+The following Host uses Redis, PostgreSQL and MySQL with a Rust API.
 
 ```toml
 [dependencies]
@@ -61,10 +62,11 @@ async fn main() -> anyhow::Result<()> {
 | Redis | `redis:7` | `redis` on 6379 | `/data` | `default` |
 | PostgreSQL | `postgres:17` | `postgres` on 5432 | `/var/lib/postgresql/data` | `postgres` |
 | MySQL | `mysql:8.4` | `mysql` on 3306 | `/var/lib/mysql` | `root` |
+| MongoDB | `mongo:8.0` | `mongodb` on 27017 | `/data/db` | `tanzanite` |
 
 The API gets `CACHE_REDIS_URL`, `REDIS_URL`, `ORDERS_DATABASE_URL` and `INVENTORY_DATABASE_URL`. Read a URI with `std::env::var("ORDERS_DATABASE_URL")?`. The Host escapes passwords for the URI and uses the address visible to each consumer. Waiting on a logical database waits for the parent server's protocol probe. This verifies that the server is listening. Test application credentials and schema access separately.
 
-The first `add_database` sets the server image's database variable. Extra names produce initialization SQL for the image. Both mechanisms run on initial creation of the data directory. Adding another name to an existing volume requires a migration. Each name must be a valid identifier of up to 63 ASCII letters and digits with single hyphen or underscore separators. Use `.reference_as(orders, "store")` for a different consumer key. Use `.data_volume_named("orders-data")` to select an exact volume name.
+For PostgreSQL and MySQL, the first `add_database` sets the server image's database variable. Extra names produce initialization SQL for the image. Both mechanisms run on initial creation of the data directory. Adding another name to an existing volume requires a migration. Each name must be a valid identifier of up to 63 ASCII letters and digits with single hyphen or underscore separators. Use `.reference_as(orders, "store")` for a different consumer key. Use `.data_volume_named("orders-data")` to select an exact volume name.
 
 The default secret for `pg` is `pg-password`. Set `TANZANITE_PARAMETER_PG_PASSWORD` or `Parameters__pg-password` to supply it, or use a dedicated secret.
 
@@ -73,9 +75,28 @@ let password = host.add_secret("orders-login").from_env("ORDERS_PASSWORD");
 let pg = host.add_postgres_password("pg", password).data_volume();
 ```
 
-`add_mysql_password` and `add_redis_password` work the same way. Absent an override, the built-in integrations generate a random password. A writable mount or persistent container enables per-Host reuse of the generated value. The Host stores it in a private file under `TANZANITE_DATA_DIR/credentials`, keyed by the canonical Host directory and parameter name. The default data root is `$XDG_DATA_HOME/tanzanite` or `~/.local/share/tanzanite` on Unix, and `%LOCALAPPDATA%\tanzanite` on Windows. Back up or supply credentials separately before moving a Host or sharing a named volume. Deleting the credential file does not reset a database password.
+`add_mysql_password`, `add_mongodb_password` and `add_redis_password` work the same way. Absent an override, the built-in integrations generate a random password. A writable mount or persistent container enables per-Host reuse of the generated value. The Host stores it in a private file under `TANZANITE_DATA_DIR/credentials`, keyed by the canonical Host directory and parameter name. The default data root is `$XDG_DATA_HOME/tanzanite` or `~/.local/share/tanzanite` on Unix, and `%LOCALAPPDATA%\tanzanite` on Windows. Back up or supply credentials separately before moving a Host or sharing a named volume. Deleting the credential file does not reset a database password.
 
 These images and admin credentials are for local development. For production or a shared database, provision least-privilege credentials separately and use `add_connection_string`.
+
+### MongoDB
+
+Run `tanzanite add mongodb` to enable the integration on your Host. This example connects two processes to different databases on a standalone MongoDB server.
+
+```rust
+let mongo = host.add_mongodb("mongo").data_volume();
+let documents = mongo.add_database("documents");
+let audit = mongo.add_database("audit");
+
+host.add_process("api", "./api").reference(documents).wait(documents);
+host.add_process("logger", "./logger").env("MONGODB_URI", audit).wait(audit);
+```
+
+The API can pass `DOCUMENTS_MONGODB_URL` or `MONGODB_URL` to its own MongoDB driver. The logger uses its existing `MONGODB_URI` key. A reference to `mongo` itself exports the server URI without selecting a database. A database URI includes [`authSource=admin`](https://www.mongodb.com/docs/manual/reference/connection-string-options/#std-label-authSource) so the driver authenticates the `tanzanite` user in `admin` while reading and writing application data elsewhere.
+
+- The Host generates `mongo-password` and retains it alongside persistent data. To supply a password, run `tanzanite secret set mongo-password` before the first start, set `TANZANITE_PARAMETER_MONGO_PASSWORD`, or pass a secret to `add_mongodb_password`. Changing the value doesn't rotate an existing user's password.
+- The [MongoDB image](https://hub.docker.com/_/mongo) uses the first database name as `MONGO_INITDB_DATABASE` for optional initialization scripts. Each logical database is created on its first write, including databases added to an existing volume.
+- `.wait(documents)` waits for the server's MongoDB ping. The check verifies readiness independently of application credentials. Use a driver operation to verify authentication and access.
 
 ## Connect to message brokers
 
@@ -134,6 +155,7 @@ host.add_process("backend", "dotnet").arg("Backend.dll")
 | `.reference(catalog)` | `CATALOG_URL`, `CATALOG_HTTP_URL` | `services__catalog__http__0` |
 | `.reference(cache)` | `CACHE_REDIS_URL`, `REDIS_URL` | `ConnectionStrings__cache` |
 | `.reference(orders)` | `ORDERS_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__orders` |
+| `.reference(documents)` | `DOCUMENTS_MONGODB_URL`, `MONGODB_URL` | `ConnectionStrings__documents` |
 | `.reference(queue)` | `QUEUE_RABBITMQ_URL`, `RABBITMQ_URL` | `ConnectionStrings__queue` |
 | `.reference(events)` | `EVENTS_KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_BOOTSTRAP_SERVERS` | `ConnectionStrings__events` |
 | `.reference_as(orders, "order-store")` | `ORDER_STORE_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__order-store` |
@@ -143,7 +165,7 @@ The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `
 - **Style selection.** Rust, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
 - **Names and aliases.** An alias applies to one consumer. Use ASCII letters and digits with optional single `-` or `_` separators. Portable names convert letters to uppercase, replace hyphens with underscores and prefix a leading digit with `_`. Use distinct aliases if two names would generate the same key. Custom and external connection strings use `<NAME>_URL` in portable mode. On a custom provider, pair `.connection_string(...)` with `.connection_kind(tanzanite::ConnectionKind::Database)` or `.connection_kind(tanzanite::ConnectionKind::Redis)` to opt into the built-in naming conventions.
 - **Endpoints.** A portable reference to a service exposes one `<NAME>_<ENDPOINT>_URL` per selected endpoint. The short `<NAME>_URL` selects the only endpoint or prefers the endpoint named `https`, then `http`. With several other names the Host omits the short key. An exported connection string takes precedence for references to the whole service. To import a specific endpoint, use `.reference(catalog.get_endpoint("http"))`.
-- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple brokers of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
+- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `MONGODB_URL`, `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple connections of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
 - **Exact keys.** Use `.env("APP_REDIS", cache)`, `.env("ORDERS_DSN", orders)` or `.env("BACKEND", catalog)` to match an existing app. Explicit keys take precedence over generated keys. You can omit `.reference()` if the application only needs the explicit values.
 - **Startup.** Use `.wait()` separately to delay startup until a dependency is ready. [Compose](compose.md) uses the same variable names and resolves addresses on its own network.
 

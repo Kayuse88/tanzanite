@@ -62,6 +62,7 @@ pub fn connection_string(service: &str) -> Result<String> {
         portable_connection_key(service, ConnectionKind::Generic),
         portable_connection_key(service, ConnectionKind::Redis),
         portable_connection_key(service, ConnectionKind::Database),
+        portable_connection_key(service, ConnectionKind::MongoDb),
         portable_connection_key(service, ConnectionKind::RabbitMq),
         portable_connection_key(service, ConnectionKind::Kafka),
         connection_key(service),
@@ -413,6 +414,10 @@ mod tests {
                 .env("services__old__http__0", "http://old")
                 .env("CACHE_REDIS_URL", "redis://default:secret@cache")
                 .env("ORDERS_DB_DATABASE_URL", "postgresql://orders")
+                .env(
+                    "DOCS_MONGODB_URL",
+                    "mongodb://user:secret@mongo:27017/docs?authSource=admin",
+                )
                 .env("JOBS_RABBITMQ_URL", "amqp://user:secret@queue:5672/%2F")
                 .env("ORDER_EVENTS_KAFKA_BOOTSTRAP_SERVERS", "events:9092")
                 .env("ConnectionStrings__order-events", "legacy")
@@ -433,6 +438,11 @@ mod tests {
         assert!(service_url("cache", "redis").is_err());
         assert_eq!(connection_string("cache")?, "redis://default:secret@cache");
         assert_eq!(connection_string("orders-db")?, "postgresql://orders");
+        assert_eq!(
+            connection_string("docs")?,
+            "mongodb://user:secret@mongo:27017/docs?authSource=admin"
+        );
+        assert!(service_url("docs", "mongodb").is_err());
         assert_eq!(
             connection_string("jobs")?,
             "amqp://user:secret@queue:5672/%2F"

@@ -13,8 +13,9 @@ pub trait DataStore {
 /// Its base connection URI must end in a slash.
 pub trait DatabaseServer: DataStore {
     const DATABASE_ENV: &'static str;
-    /// Quote an identifier for a secondary database. Names are restricted to
-    /// letters, digits, hyphens and underscores before any script is written.
+    /// Return initialization SQL for a secondary database or an empty string
+    /// for a server that creates databases on first write. Names are checked
+    /// before any script is written.
     fn create_database(name: &str) -> String;
 }
 
@@ -58,7 +59,8 @@ impl<T> Clone for Database<'_, T> {
 }
 
 impl<'a, T: DatabaseServer> Resource<'a, Container<T>> {
-    /// Initialize a database when the image creates its data directory.
+    /// Declare a logical database. SQL images initialize it on first startup.
+    /// MongoDB creates it on first write.
     /// Existing volumes are never migrated or modified by a Host preparation.
     pub fn add_database(self, name: impl Into<String>) -> Database<'a, T> {
         let name = name.into();
@@ -72,7 +74,7 @@ impl<'a, T: DatabaseServer> Resource<'a, Container<T>> {
             if index == 0 {
                 spec.env
                     .insert(T::DATABASE_ENV.to_owned(), name.clone().into());
-            } else {
+            } else if !sql.is_empty() {
                 options.init_sql.push_str(&sql);
                 options.init_sql.push('\n');
             }

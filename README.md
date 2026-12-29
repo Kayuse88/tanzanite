@@ -236,7 +236,17 @@ host.add_rust_app("api", "../api/Cargo.toml")
 host.build()?.run().await
 ```
 
-The API receives `CACHE_REDIS_URL` and `APPDB_DATABASE_URL`. Since it references one Redis server and one database, it also receives `REDIS_URL` and `DATABASE_URL`. The PostgreSQL and MySQL integrations create logical databases when their data directories are first initialized. All three integrations register protocol checks and generated secret inputs. See [Connect to data services](docs/services.md#connect-to-data-services) for password overrides, storage locations and MySQL.
+The API receives `CACHE_REDIS_URL` and `APPDB_DATABASE_URL`. Since it references one Redis server and one database, it also receives `REDIS_URL` and `DATABASE_URL`. The PostgreSQL and MySQL integrations create logical databases when their data directories are first initialized. These integrations register protocol checks and generated secret inputs. See [Connect to data services](docs/services.md#connect-to-data-services) for password overrides and storage locations.
+
+For [MongoDB](docs/services.md#mongodb), enable the `mongodb` feature with `tanzanite add mongodb`. The worker gets `DOCUMENTS_MONGODB_URL` and `MONGODB_URL`. MongoDB creates the database on the first write.
+
+```rust
+let mongo = host.add_mongodb("mongo").data_volume();
+let documents = mongo.add_database("documents");
+host.add_process("worker", "./worker")
+    .reference(documents)
+    .wait(documents);
+```
 
 ### Message brokers
 
@@ -717,13 +727,14 @@ cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard --test otel --test secret -- --ignored --test-threads=1
 ```
 
-The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17` or `mysql:8.4`). The broker tests use `rabbitmq:4-management` and `apache/kafka:4.2.0`. The separate HTTPS test uses `caddy:2-alpine`.
+The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17`, `mysql:8.4` or `mongo:8.0`). The broker tests use `rabbitmq:4-management` and `apache/kafka:4.2.0`. The separate HTTPS test uses `caddy:2-alpine`.
 
 ```sh
 cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
 cargo test --locked -p tanzanite --features testing,redis --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,postgres --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,mysql --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing,mongodb --test mongodb -- --ignored
 cargo test --locked -p tanzanite --features testing,rabbitmq --test rabbitmq -- --ignored
 cargo test --locked -p tanzanite --features testing,kafka --test kafka -- --ignored
 cargo test --locked -p tanzanite --features testing --test containers -- --ignored non_root_https

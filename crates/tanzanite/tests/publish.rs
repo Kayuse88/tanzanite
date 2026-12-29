@@ -126,6 +126,85 @@ fn file_context_and_literal_arguments_are_preserved() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "mongodb")]
+#[test]
+fn mongodb_publishes_lazy_databases_and_escaped_credentials() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let secret = host.add_secret("db-pass").default("never-in-yaml");
+    let mongo = host.add_mongodb_password("mongo", secret).data_volume();
+    let orders = mongo.add_database("orders");
+    let audit = mongo.add_database("audit");
+    host.add_container("worker", "example/worker")
+        .reference_as(audit, "archive")
+        .env("MONGODB_URI", orders)
+        .wait(audit);
+    host.add_process("backend", "dotnet")
+        .publish_image("example/backend")
+        .reference(orders);
+    let text = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let env = fs::read_to_string(dir.path().join(".env.example"))?;
+    assert!(!text.contains("never-in-yaml") && !env.contains("never-in-yaml"));
+    assert!(env.contains("TANZANITE_PARAMETER_DB_PASS_URLENCODED"));
+    let doc: Value = serde_yaml::from_str(&text)?;
+    let services = &doc["services"];
+    let server = &services["mongo"];
+    assert_eq!(server["image"], "mongo:8.0");
+    assert_eq!(server["environment"]["MONGO_INITDB_DATABASE"], "orders");
+    assert_eq!(server["volumes"][0]["target"], "/data/db");
+    assert!(doc["configs"]["mongo-init"].is_null());
+    assert!(server["healthcheck"]["test"][1]
+        .as_str()
+        .unwrap()
+        .contains("mongosh"));
+    let worker = &services["worker"];
+    assert_eq!(
+        worker["depends_on"]["mongo"]["condition"],
+        "service_healthy"
+    );
+    let vars = &worker["environment"];
+    assert_eq!(vars["MONGODB_URL"], vars["ARCHIVE_MONGODB_URL"]);
+    assert!(vars["DATABASE_URL"].is_null());
+    let uri = vars["MONGODB_URL"].as_str().unwrap();
+    assert!(uri.starts_with("mongodb://tanzanite:"));
+    assert!(uri.contains("TANZANITE_PARAMETER_DB_PASS_URLENCODED"));
+    assert!(uri.ends_with("@mongo:27017/audit?authSource=admin"));
+    assert_eq!(vars["MONGODB_URI"], uri.replace("/audit?", "/orders?"));
+    assert_eq!(
+        services["backend"]["environment"]["ConnectionStrings__orders"],
+        vars["MONGODB_URI"]
+    );
+    Ok(())
+}
+
+#[cfg(all(feature = "mongodb", feature = "postgres"))]
+#[test]
+fn mongodb_and_sql_connections_have_independent_defaults() -> Result<()> {
+    let host = Host::new();
+    let sql = host.add_postgres("pg").add_database("orders");
+    let mongo = host.add_mongodb("mongo");
+    let events = mongo.add_database("events");
+    let snapshots = mongo.add_database("snapshots");
+    host.add_process("writer", "writer")
+        .reference(sql)
+        .reference(events);
+    host.add_process("reader", "reader")
+        .reference(events)
+        .reference(snapshots);
+    let app = host.build()?;
+    let model = app.model();
+    let writer = model.reference_env(&model.resources[2])?;
+    assert_eq!(writer["DATABASE_URL"], writer["ORDERS_DATABASE_URL"]);
+    assert_eq!(writer["MONGODB_URL"], writer["EVENTS_MONGODB_URL"]);
+    let reader = model.reference_env(&model.resources[3])?;
+    assert!(!reader.contains_key("MONGODB_URL"));
+    assert_ne!(
+        reader["EVENTS_MONGODB_URL"],
+        reader["SNAPSHOTS_MONGODB_URL"]
+    );
+    Ok(())
+}
+
 #[cfg(feature = "mysql")]
 #[test]
 fn mysql_publishes_initialization_and_a_database_url() -> Result<()> {

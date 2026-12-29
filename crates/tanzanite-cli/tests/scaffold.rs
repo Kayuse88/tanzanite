@@ -96,6 +96,7 @@ fn add_accepts_only_individual_integrations() -> Result<()> {
         "redis",
         "postgres",
         "mysql",
+        "mongodb",
         "rabbitmq",
         "kafka",
     ];

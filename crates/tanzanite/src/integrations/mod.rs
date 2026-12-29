@@ -4,6 +4,8 @@ mod bun;
 mod javascript;
 #[cfg(feature = "kafka")]
 mod kafka;
+#[cfg(feature = "mongodb")]
+mod mongodb;
 #[cfg(feature = "mysql")]
 mod mysql;
 #[cfg(feature = "pnpm")]
@@ -27,6 +29,8 @@ mod yarn;
 pub use bun::BunWorkspace;
 #[cfg(feature = "kafka")]
 pub use kafka::Kafka;
+#[cfg(feature = "mongodb")]
+pub use mongodb::MongoDb;
 #[cfg(feature = "mysql")]
 pub use mysql::MySql;
 #[cfg(feature = "pnpm")]
