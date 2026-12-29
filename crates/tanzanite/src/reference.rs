@@ -48,6 +48,10 @@ pub enum ConnectionKind {
     Generic,
     Database,
     Redis,
+    /// A Valkey connection using the Redis URI scheme.
+    Valkey,
+    /// An authenticated Elasticsearch HTTP URL.
+    Elasticsearch,
     /// A MongoDB URI with the selected database and authentication source.
     MongoDb,
     /// An authenticated AMQP URI.
@@ -62,6 +66,8 @@ impl ConnectionKind {
             Self::Generic => "URL",
             Self::Database => "DATABASE_URL",
             Self::Redis => "REDIS_URL",
+            Self::Valkey => "VALKEY_URL",
+            Self::Elasticsearch => "ELASTICSEARCH_URL",
             Self::MongoDb => "MONGODB_URL",
             Self::RabbitMq => "RABBITMQ_URL",
             Self::Kafka => "KAFKA_BOOTSTRAP_SERVERS",

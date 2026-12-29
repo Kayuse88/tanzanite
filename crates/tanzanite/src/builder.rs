@@ -321,6 +321,18 @@ impl<'a> Resource<'a, Container> {
 }
 
 impl<T> Resource<'_, Container<T>> {
+    #[cfg(any(feature = "elasticsearch", feature = "redis", feature = "valkey"))]
+    pub(crate) fn data_health_check<F, Fut>(self, name: &str, check: F) -> Self
+    where
+        F: Fn(HealthCheckContext, Arc<str>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = HealthReport> + Send + 'static,
+    {
+        self.add_health_check(HealthCheck::DataStore {
+            name: name.into(),
+            check: Arc::new(move |ctx, password| Box::pin(check(ctx, password))),
+        })
+    }
+
     pub(crate) fn configure(self, apply: impl FnOnce(&mut ContainerOptions)) -> Self {
         self.update(|spec| {
             if let ResourceKindSpec::Container { options, .. } = &mut spec.kind {

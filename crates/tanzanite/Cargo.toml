@@ -31,9 +31,11 @@ bun = ["host"]
 yarn = ["host"]
 turbo = ["host"]
 redis = ["host"]
+valkey = ["host"]
 postgres = ["host"]
 mysql = ["host"]
 mongodb = ["host"]
+elasticsearch = ["host"]
 rabbitmq = ["host"]
 kafka = ["host"]
 
@@ -118,6 +120,14 @@ required-features = ["host"]
 [[test]]
 name = "mongodb"
 required-features = ["testing", "mongodb"]
+
+[[test]]
+name = "elasticsearch"
+required-features = ["testing", "elasticsearch"]
+
+[[test]]
+name = "valkey"
+required-features = ["testing", "valkey"]
 
 [[test]]
 name = "rabbitmq"

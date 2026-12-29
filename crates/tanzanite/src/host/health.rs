@@ -20,6 +20,7 @@ pub(crate) fn start(
     model: &AppModel,
     observed: &Arc<Observation>,
     ca: Option<&[u8]>,
+    parameters: &super::parameters::Parameters,
 ) -> Result<JoinSet<()>> {
     let mut workers = JoinSet::new();
     let mut checked = model
@@ -35,13 +36,34 @@ pub(crate) fn start(
         let http = http.clone();
         let observed = observed.clone();
         let spec = spec.clone();
+        let password = match &spec.kind {
+            crate::ResourceKindSpec::Container { options, .. }
+                if spec
+                    .health_checks
+                    .iter()
+                    .any(|check| matches!(check, HealthCheck::DataStore { .. })) =>
+            {
+                let key = options
+                    .data_password
+                    .as_deref()
+                    .expect("validated data password");
+                Some(Arc::<str>::from(parameters.get(key)?))
+            }
+            _ => None,
+        };
         workers.spawn(async move {
             loop {
                 let reset = observed.health_reset(&spec.name);
                 // Restart immediately, even during a slow probe or the interval
                 // after a healthy report from the previous process.
                 reset
-                    .run_until_cancelled(monitor(&spec, &observed, &http, &reset))
+                    .run_until_cancelled(monitor(
+                        &spec,
+                        &observed,
+                        &http,
+                        &reset,
+                        password.as_ref(),
+                    ))
                     .await;
             }
         });
@@ -54,6 +76,7 @@ async fn monitor(
     observed: &Observation,
     http: &Client,
     reset: &tokio_util::sync::CancellationToken,
+    password: Option<&Arc<str>>,
 ) {
     let mut failures = 0u32;
     loop {
@@ -66,7 +89,12 @@ async fn monitor(
         }
         let mut report = match contexts(spec, observed) {
             Some(instances) => worst(
-                future::join_all(instances.iter().map(|ctx| check_all(spec, ctx, http))).await,
+                future::join_all(
+                    instances
+                        .iter()
+                        .map(|ctx| check_all(spec, ctx, http, password)),
+                )
+                .await,
             ),
             None => HealthReport::unhealthy("Waiting for backend endpoint addresses"),
         };
@@ -117,13 +145,18 @@ fn contexts(spec: &ResourceSpec, observed: &Observation) -> Option<Vec<HealthChe
     Some(instances)
 }
 
-async fn check_all(spec: &ResourceSpec, ctx: &HealthCheckContext, http: &Client) -> HealthReport {
+async fn check_all(
+    spec: &ResourceSpec,
+    ctx: &HealthCheckContext,
+    http: &Client,
+    password: Option<&Arc<str>>,
+) -> HealthReport {
     let reports = future::join_all(spec.health_checks.iter().map(|check| async move {
         let endpoint = check.endpoint(spec);
         let label = match check {
             HealthCheck::Tcp { .. } => format!("TCP {}", endpoint.unwrap()),
             HealthCheck::Http { .. } => format!("HTTP {}", endpoint.unwrap()),
-            HealthCheck::Custom { name, .. } => name.clone(),
+            HealthCheck::Custom { name, .. } | HealthCheck::DataStore { name, .. } => name.clone(),
         };
         let probe = async {
             match check {
@@ -148,6 +181,13 @@ async fn check_all(spec: &ResourceSpec, ctx: &HealthCheckContext, http: &Client)
                     }
                 }
                 HealthCheck::Custom { check, .. } => check(ctx.clone()).await,
+                HealthCheck::DataStore { check, .. } => {
+                    check(
+                        ctx.clone(),
+                        password.expect("validated data password").clone(),
+                    )
+                    .await
+                }
             }
         };
         let mut report = match timeout(
@@ -205,7 +245,7 @@ mod tests {
             HealthReport::degraded("cache: slow"),
             HealthReport::healthy(),
         ] {
-            assert_eq!(check_all(&spec, &ctx, &http).await, expected);
+            assert_eq!(check_all(&spec, &ctx, &http, None).await, expected);
             spec.health_checks.pop();
         }
     }
@@ -217,7 +257,7 @@ mod tests {
             .health_check("queue", |_| future::pending::<HealthReport>());
         let spec = &host.model().resources[0];
         let ctx = contexts(spec, &Observation::default()).unwrap().remove(0);
-        let report = check_all(spec, &ctx, &http_client(None).unwrap()).await;
+        let report = check_all(spec, &ctx, &http_client(None).unwrap(), None).await;
         assert_eq!(report, HealthReport::unhealthy("queue: check timed out"));
     }
 }

@@ -1,5 +1,7 @@
 #[cfg(feature = "bun")]
 mod bun;
+#[cfg(feature = "elasticsearch")]
+mod elasticsearch;
 #[cfg(feature = "javascript")]
 mod javascript;
 #[cfg(feature = "kafka")]
@@ -18,15 +20,21 @@ mod python;
 mod rabbitmq;
 #[cfg(feature = "redis")]
 mod redis;
+#[cfg(any(feature = "redis", feature = "valkey"))]
+mod resp;
 #[cfg(feature = "rust")]
 mod rust;
 #[cfg(feature = "turbo")]
 mod turbo;
+#[cfg(feature = "valkey")]
+mod valkey;
 #[cfg(feature = "yarn")]
 mod yarn;
 
 #[cfg(feature = "bun")]
 pub use bun::BunWorkspace;
+#[cfg(feature = "elasticsearch")]
+pub use elasticsearch::Elasticsearch;
 #[cfg(feature = "kafka")]
 pub use kafka::Kafka;
 #[cfg(feature = "mongodb")]
@@ -47,6 +55,8 @@ pub use redis::Redis;
 pub use rust::RustApp;
 #[cfg(feature = "turbo")]
 pub use turbo::TurboWorkspace;
+#[cfg(feature = "valkey")]
+pub use valkey::Valkey;
 #[cfg(feature = "yarn")]
 pub use yarn::YarnWorkspace;
 

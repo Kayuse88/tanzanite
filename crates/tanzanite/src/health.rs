@@ -80,6 +80,12 @@ pub enum HealthCheck {
         name: String,
         check: Arc<dyn Fn(HealthCheckContext) -> CheckFuture + Send + Sync>,
     },
+    /// The Host supplies the container's data password only to this probe.
+    /// Neither the resource model nor the ordinary check context holds it.
+    DataStore {
+        name: String,
+        check: Arc<dyn Fn(HealthCheckContext, Arc<str>) -> CheckFuture + Send + Sync>,
+    },
 }
 
 impl fmt::Debug for HealthCheck {
@@ -93,6 +99,10 @@ impl fmt::Debug for HealthCheck {
             Self::Tcp { endpoint } => f.debug_struct("Tcp").field("endpoint", endpoint).finish(),
             Self::Custom { name, .. } => f
                 .debug_struct("Custom")
+                .field("name", name)
+                .finish_non_exhaustive(),
+            Self::DataStore { name, .. } => f
+                .debug_struct("DataStore")
                 .field("name", name)
                 .finish_non_exhaustive(),
         }
@@ -116,13 +126,20 @@ impl HealthCheck {
                     .find(|e| e.name == "http")
                     .map(|e| e.name.as_str()),
             },
-            Self::Custom { .. } => None,
+            Self::Custom { .. } | Self::DataStore { .. } => None,
         }
     }
 
     pub(crate) fn validate(&self, spec: &ResourceSpec) -> Result<()> {
         match self {
-            Self::Custom { name, .. } => {
+            Self::Custom { name, .. } | Self::DataStore { name, .. } => {
+                if matches!(self, Self::DataStore { .. }) {
+                    ensure!(
+                        matches!(&spec.kind, crate::ResourceKindSpec::Container { options, .. } if options.data_password.is_some()),
+                        "authenticated check on '{}' needs a data password",
+                        spec.name
+                    );
+                }
                 ensure!(
                     !name.trim().is_empty(),
                     "empty health check name on '{}'",

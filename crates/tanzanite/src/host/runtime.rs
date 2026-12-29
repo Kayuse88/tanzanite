@@ -389,7 +389,7 @@ async fn run_resources(
     let discovery = &discovery;
     // A task with dependencies participates in the same graph as services.
     // Keep the probes alive during startup, normal operation and restarts.
-    let _checks = crate::host::health::start(model, observed, api.ca.as_deref())?;
+    let _checks = crate::host::health::start(model, observed, api.ca.as_deref(), &api.parameters)?;
     // Report failures in completion order, even in large graphs where a
     // dependent waiting on a failed migration is declared ahead of the task.
     let deferred = model.deferred_resources();

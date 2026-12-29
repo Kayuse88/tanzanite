@@ -94,9 +94,11 @@ fn add_accepts_only_individual_integrations() -> Result<()> {
         "yarn",
         "turbo",
         "redis",
+        "valkey",
         "postgres",
         "mysql",
         "mongodb",
+        "elasticsearch",
         "rabbitmq",
         "kafka",
     ];

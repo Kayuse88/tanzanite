@@ -26,9 +26,11 @@ Enable only the integrations your Host uses. Each command adds one feature to th
 | Service | CLI command | Cargo feature | Host method |
 | --- | --- | --- | --- |
 | Redis | `tanzanite add redis` | `redis` | `add_redis` |
+| [Valkey](#valkey) | `tanzanite add valkey` | `valkey` | `add_valkey` |
 | PostgreSQL | `tanzanite add postgres` | `postgres` | `add_postgres` |
 | MySQL | `tanzanite add mysql` | `mysql` | `add_mysql` |
 | [MongoDB](#mongodb) | `tanzanite add mongodb` | `mongodb` | `add_mongodb` |
+| [Elasticsearch](#elasticsearch) | `tanzanite add elasticsearch` | `elasticsearch` | `add_elasticsearch` |
 
 The following Host uses Redis, PostgreSQL and MySQL with a Rust API.
 
@@ -60,9 +62,11 @@ async fn main() -> anyhow::Result<()> {
 | Integration | Default image | Named port | Data directory | URI user |
 | --- | --- | --- | --- | --- |
 | Redis | `redis:7` | `redis` on 6379 | `/data` | `default` |
+| Valkey | `valkey/valkey:8.1` | `valkey` on 6379 | `/data` | `default` |
 | PostgreSQL | `postgres:17` | `postgres` on 5432 | `/var/lib/postgresql/data` | `postgres` |
 | MySQL | `mysql:8.4` | `mysql` on 3306 | `/var/lib/mysql` | `root` |
 | MongoDB | `mongo:8.0` | `mongodb` on 27017 | `/data/db` | `tanzanite` |
+| Elasticsearch | `docker.elastic.co/elasticsearch/elasticsearch:9.6.0` | `http` on 9200 | `/usr/share/elasticsearch/data` | `elastic` |
 
 The API gets `CACHE_REDIS_URL`, `REDIS_URL`, `ORDERS_DATABASE_URL` and `INVENTORY_DATABASE_URL`. Read a URI with `std::env::var("ORDERS_DATABASE_URL")?`. The Host escapes passwords for the URI and uses the address visible to each consumer. Waiting on a logical database waits for the parent server's protocol probe. This verifies that the server is listening. Test application credentials and schema access separately.
 
@@ -78,6 +82,32 @@ let pg = host.add_postgres_password("pg", password).data_volume();
 `add_mysql_password`, `add_mongodb_password` and `add_redis_password` work the same way. Absent an override, the built-in integrations generate a random password. A writable mount or persistent container enables per-Host reuse of the generated value. The Host stores it in a private file under `TANZANITE_DATA_DIR/credentials`, keyed by the canonical Host directory and parameter name. The default data root is `$XDG_DATA_HOME/tanzanite` or `~/.local/share/tanzanite` on Unix, and `%LOCALAPPDATA%\tanzanite` on Windows. Back up or supply credentials separately before moving a Host or sharing a named volume. Deleting the credential file does not reset a database password.
 
 These images and admin credentials are for local development. For production or a shared database, provision least-privilege credentials separately and use `add_connection_string`.
+
+### Valkey
+
+Enable the `valkey` feature to run a [Valkey container](https://hub.docker.com/r/valkey/valkey). The Host generates `sessions-password` for this example. To provide your own secret, use `host.add_valkey_password("sessions", password)`.
+
+```rust
+let sessions = host.add_valkey("sessions").data_volume();
+host.add_process("api", "./api").reference(sessions).wait(sessions);
+```
+
+The API receives the same `redis://default:…@host:port/0` URI in `SESSIONS_VALKEY_URL` and `VALKEY_URL`. Redis and Valkey can coexist with separate default keys. If an existing application expects `REDIS_URL`, bind it explicitly with `.env("REDIS_URL", sessions)`. Both Redis and Valkey must authenticate and reply to `PING` before a waiting consumer starts.
+
+### Elasticsearch
+
+Enable the `elasticsearch` feature to run a single [Elasticsearch node](https://www.docker.elastic.co/r/elasticsearch/elasticsearch) with a 512 MiB JVM heap. The Host generates `search-password` for this example. Use `host.add_elasticsearch_password("search", password)` to supply a secret before creating the data volume.
+
+```rust
+let search = host.add_elasticsearch("search").data_volume();
+host.add_process("indexer", "./indexer")
+    .reference(search)
+    .wait(search);
+```
+
+The indexer receives an authenticated HTTP URL in `SEARCH_ELASTICSEARCH_URL` and `ELASTICSEARCH_URL`. For the address alone, use `search.get_endpoint("http").url()`. The node uses HTTP Basic authentication over plain HTTP. Keep this development configuration on a trusted local network.
+
+`.wait(search)` calls the authenticated [cluster health API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cluster-health) and accepts yellow or green. Yellow means all primary shards are available, while a single node may have unassigned replicas. Reusing an initialized volume requires its original credentials.
 
 ### MongoDB
 
@@ -154,6 +184,8 @@ host.add_process("backend", "dotnet").arg("Backend.dll")
 | --- | --- | --- |
 | `.reference(catalog)` | `CATALOG_URL`, `CATALOG_HTTP_URL` | `services__catalog__http__0` |
 | `.reference(cache)` | `CACHE_REDIS_URL`, `REDIS_URL` | `ConnectionStrings__cache` |
+| `.reference(sessions)` | `SESSIONS_VALKEY_URL`, `VALKEY_URL` | `ConnectionStrings__sessions` |
+| `.reference(search)` | `SEARCH_ELASTICSEARCH_URL`, `ELASTICSEARCH_URL` | `ConnectionStrings__search` |
 | `.reference(orders)` | `ORDERS_DATABASE_URL`, `DATABASE_URL` | `ConnectionStrings__orders` |
 | `.reference(documents)` | `DOCUMENTS_MONGODB_URL`, `MONGODB_URL` | `ConnectionStrings__documents` |
 | `.reference(queue)` | `QUEUE_RABBITMQ_URL`, `RABBITMQ_URL` | `ConnectionStrings__queue` |
@@ -165,7 +197,7 @@ The Python worker can use `os.environ["DATABASE_URL"]`. A Node.js service uses `
 - **Style selection.** Rust, Python, JavaScript and their workspace tools use `EnvStyle::Portable`, as do generic processes and containers. Launching `dotnet` or `dotnet.exe` with `add_process` selects `EnvStyle::DotNet`, including when the executable has an absolute path. Set `.env_style(tanzanite::EnvStyle::DotNet)` on a container running .NET, or `.env_style(tanzanite::EnvStyle::Portable)` on a process that expects uppercase names.
 - **Names and aliases.** An alias applies to one consumer. Use ASCII letters and digits with optional single `-` or `_` separators. Portable names convert letters to uppercase, replace hyphens with underscores and prefix a leading digit with `_`. Use distinct aliases if two names would generate the same key. Custom and external connection strings use `<NAME>_URL` in portable mode. On a custom provider, pair `.connection_string(...)` with `.connection_kind(tanzanite::ConnectionKind::Database)` or `.connection_kind(tanzanite::ConnectionKind::Redis)` to opt into the built-in naming conventions.
 - **Endpoints.** A portable reference to a service exposes one `<NAME>_<ENDPOINT>_URL` per selected endpoint. The short `<NAME>_URL` selects the only endpoint or prefers the endpoint named `https`, then `http`. With several other names the Host omits the short key. An exported connection string takes precedence for references to the whole service. To import a specific endpoint, use `.reference(catalog.get_endpoint("http"))`.
-- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `MONGODB_URL`, `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple connections of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
+- **Multiple connections.** The Host supplies the short key `DATABASE_URL` for a single PostgreSQL or MySQL connection and `REDIS_URL` for a single Redis connection. The same rule applies independently to `VALKEY_URL`, `ELASTICSEARCH_URL`, `MONGODB_URL`, `RABBITMQ_URL` and `KAFKA_BOOTSTRAP_SERVERS`. When referencing multiple connections of one kind, use the named variables or set a default explicitly. In the [data services example](#connect-to-data-services), both databases have their own named URL. To pick the default, add `.env("DATABASE_URL", orders)` on the API.
 - **Exact keys.** Use `.env("APP_REDIS", cache)`, `.env("ORDERS_DSN", orders)` or `.env("BACKEND", catalog)` to match an existing app. Explicit keys take precedence over generated keys. You can omit `.reference()` if the application only needs the explicit values.
 - **Startup.** Use `.wait()` separately to delay startup until a dependency is ready. [Compose](compose.md) uses the same variable names and resolves addresses on its own network.
 

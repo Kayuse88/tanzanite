@@ -156,9 +156,11 @@ The API receives the connection URIs in `REDIS_URL` and `DATABASE_URL` as well a
 | `yarn` | Yarn scripts and workspace commands |
 | `turbo` | Turborepo builds and development servers |
 | `redis` | `add_redis` with authentication and readiness |
+| `valkey` | `add_valkey` with an authenticated Redis-compatible URI in `VALKEY_URL` |
 | `postgres` | `add_postgres` with PostgreSQL logical databases |
 | `mysql` | `add_mysql` with MySQL logical databases |
 | `mongodb` | `add_mongodb` with authenticated connections and databases created on first write |
+| `elasticsearch` | `add_elasticsearch` with single-node search and authenticated cluster health checks |
 | `rabbitmq` | `add_rabbitmq` with an authenticated AMQP URI and optional management endpoint |
 | `kafka` | `add_kafka` with a single KRaft broker and separate host and container listeners |
 | `cargo` | Cargo project build helpers used by `rust` |

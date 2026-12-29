@@ -248,6 +248,16 @@ host.add_process("worker", "./worker")
     .wait(documents);
 ```
 
+For [Elasticsearch](docs/services.md#elasticsearch) and [Valkey](docs/services.md#valkey), enable the `elasticsearch` and `valkey` features independently. The worker receives `ELASTICSEARCH_URL` and `VALKEY_URL`. Use a Redis-compatible client for the Valkey URI.
+
+```rust
+let search = host.add_elasticsearch("search").data_volume();
+let sessions = host.add_valkey("sessions");
+host.add_process("worker", "./worker")
+    .reference(search).wait(search)
+    .reference(sessions).wait(sessions);
+```
+
 ### Message brokers
 
 Enable `rabbitmq` and `kafka` independently with `tanzanite add rabbitmq` and `tanzanite add kafka`.
@@ -727,11 +737,13 @@ cargo test --locked -p tanzanite --all-features --test discovery -- --ignored
 cargo test --locked -p tanzanite-cli --test dashboard --test otel --test secret -- --ignored --test-threads=1
 ```
 
-The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and Docker image (`redis:7`, `postgres:17`, `mysql:8.4` or `mongo:8.0`). The broker tests use `rabbitmq:4-management` and `apache/kafka:4.2.0`. The separate HTTPS test uses `caddy:2-alpine`.
+The `testing` feature's integration tests exercise replica traffic, interactive stdin on Unix, manual startup, TLS verification, Dockerfile builds and multiple logical databases. Run a single data service test with the corresponding feature and [container image](docs/services.md#connect-to-data-services). The broker tests use `rabbitmq:4-management` and `apache/kafka:4.2.0`. The separate HTTPS test uses `caddy:2-alpine`.
 
 ```sh
 cargo test --locked -p tanzanite --features testing,http --test session -- --ignored --skip http_worker --skip tls_worker
 cargo test --locked -p tanzanite --features testing,redis --test containers -- --ignored data_services
+cargo test --locked -p tanzanite --features testing,valkey --test valkey -- --ignored
+cargo test --locked -p tanzanite --features testing,elasticsearch --test elasticsearch -- --ignored
 cargo test --locked -p tanzanite --features testing,postgres --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,mysql --test containers -- --ignored data_services
 cargo test --locked -p tanzanite --features testing,mongodb --test mongodb -- --ignored

@@ -61,6 +61,8 @@ pub fn connection_string(service: &str) -> Result<String> {
     read(&[
         portable_connection_key(service, ConnectionKind::Generic),
         portable_connection_key(service, ConnectionKind::Redis),
+        portable_connection_key(service, ConnectionKind::Valkey),
+        portable_connection_key(service, ConnectionKind::Elasticsearch),
         portable_connection_key(service, ConnectionKind::Database),
         portable_connection_key(service, ConnectionKind::MongoDb),
         portable_connection_key(service, ConnectionKind::RabbitMq),
@@ -378,12 +380,25 @@ mod tests {
             ("STORE_DATABASE_URL", "postgresql://db/private"),
             ("STORE_URL", "https://not-an-endpoint"),
             ("STORE_REDIS_URL", "redis://default:secret@cache:6379"),
+            ("STORE_VALKEY_URL", "redis://default:secret@sessions:6379/0"),
+            (
+                "STORE_ELASTICSEARCH_URL",
+                "http://elastic:secret@search:9200",
+            ),
             ("STORE_RABBITMQ_URL", "amqp://user:secret@queue:5672/%2F"),
             ("STORE_KAFKA_BOOTSTRAP_SERVERS", "events:9092"),
             ("STORE_ADMIN_URL", "https://user:secret@admin"),
             ("STORE_PRIVATE_URL", "https://admin/?token=secret"),
         ]);
-        for endpoint in ["redis", "rabbitmq", "kafka", "admin", "private"] {
+        for endpoint in [
+            "redis",
+            "valkey",
+            "elasticsearch",
+            "rabbitmq",
+            "kafka",
+            "admin",
+            "private",
+        ] {
             assert!(resolver.urls("store", endpoint).is_err());
         }
         for logical in [
@@ -413,6 +428,11 @@ mod tests {
                 .env("services__catalog-api__http__0", "http://legacy")
                 .env("services__old__http__0", "http://old")
                 .env("CACHE_REDIS_URL", "redis://default:secret@cache")
+                .env("SESSIONS_VALKEY_URL", "redis://default:secret@cache:6379/0")
+                .env(
+                    "SEARCH_ELASTICSEARCH_URL",
+                    "http://elastic:secret@search:9200",
+                )
                 .env("ORDERS_DB_DATABASE_URL", "postgresql://orders")
                 .env(
                     "DOCS_MONGODB_URL",
@@ -437,6 +457,16 @@ mod tests {
         assert_eq!(service_url("old", "http")?, "http://old");
         assert!(service_url("cache", "redis").is_err());
         assert_eq!(connection_string("cache")?, "redis://default:secret@cache");
+        assert_eq!(
+            connection_string("sessions")?,
+            "redis://default:secret@cache:6379/0"
+        );
+        assert_eq!(
+            connection_string("search")?,
+            "http://elastic:secret@search:9200"
+        );
+        assert!(service_url("sessions", "valkey").is_err());
+        assert!(service_url("search", "elasticsearch").is_err());
         assert_eq!(connection_string("orders-db")?, "postgresql://orders");
         assert_eq!(
             connection_string("docs")?,

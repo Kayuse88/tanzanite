@@ -1,4 +1,4 @@
-use crate::{expr, Container, DataStore, Parameter, Resource, ResourceBuilder};
+use crate::{Container, DataStore, Parameter, Resource, ResourceBuilder};
 
 /// Marker for the Redis container.
 pub enum Redis {}
@@ -34,19 +34,9 @@ impl ResourceBuilder {
             .add_container(name, "redis:7")
             .specialize::<Redis>()
             .connection_kind(crate::ConnectionKind::Redis)
-            .endpoint("redis", 6379)
-            .endpoint_scheme("redis", "redis")
-            .health_check("redis", |ctx| async move {
-                if matches!(probe(ctx.endpoints["redis"]).await, Ok(true)) {
-                    crate::HealthReport::healthy()
-                } else {
-                    crate::HealthReport::unhealthy("waiting for server handshake")
-                }
-            })
             .publish_health_check(
                 r#"REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG"#,
             )
-            .data_password(password)
             .env("REDIS_PASSWORD", password)
             // Only the variable name is stored in the model and engine command.
             // Pass the expanded value as one argument to the image's normal entrypoint.
@@ -55,22 +45,6 @@ impl ResourceBuilder {
                 "-ec",
                 r#"exec docker-entrypoint.sh redis-server --requirepass "$REDIS_PASSWORD""#,
             ]);
-        server.connection_string(expr!(
-            "redis://default:",
-            password.url_encoded(),
-            "@",
-            server.get_endpoint("redis").address(),
-            "/0"
-        ))
+        super::resp::configure(server, "redis", password)
     }
-}
-
-// A port-forwarder can accept TCP before the image finishes initialization.
-async fn probe(address: std::net::SocketAddr) -> std::io::Result<bool> {
-    let mut stream = tokio::net::TcpStream::connect(address).await?;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    stream.write_all(b"*1\r\n$4\r\nPING\r\n").await?;
-    let mut reply = [0u8; 7];
-    stream.read_exact(&mut reply).await?;
-    Ok(&reply == b"+PONG\r\n" || &reply == b"-NOAUTH")
 }

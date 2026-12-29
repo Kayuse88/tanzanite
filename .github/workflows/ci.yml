@@ -39,7 +39,7 @@ jobs:
           done
       - name: Verify that each tool and data service enables only itself and host
         run: |
-          for feature in javascript bun pnpm yarn turbo redis postgres mysql mongodb rabbitmq kafka; do
+          for feature in javascript bun pnpm yarn turbo redis valkey postgres mysql mongodb elasticsearch rabbitmq kafka; do
             enabled=$(cargo tree --locked -p tanzanite --no-default-features --features "$feature" \
               --depth 0 --edges normal --format '{f}')
             if [[ "$enabled" != "host,$feature" && "$enabled" != "$feature,host" ]]; then
@@ -49,7 +49,7 @@ jobs:
           done
       - name: Test each database and broker integration independently
         run: |
-          for feature in redis postgres mysql mongodb rabbitmq kafka; do
+          for feature in redis valkey postgres mysql mongodb elasticsearch rabbitmq kafka; do
             cargo test --locked -p tanzanite --no-default-features --features "$feature" --test publish
           done
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

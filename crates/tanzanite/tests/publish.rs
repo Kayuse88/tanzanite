@@ -126,6 +126,98 @@ fn file_context_and_literal_arguments_are_preserved() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "elasticsearch")]
+#[test]
+fn elasticsearch_exports_an_authenticated_url_and_a_public_endpoint() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let key = host.add_secret("search-key").default("never-in-yaml");
+    let search = host.add_elasticsearch_password("search", key).data_volume();
+    host.add_container("worker", "example/worker")
+        .reference_as(search, "catalog")
+        .env("SEARCH_HTTP", search.get_endpoint("http").url())
+        .wait(search);
+    host.add_process("backend", "dotnet")
+        .publish_image("example/backend")
+        .reference(search);
+    let text = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let env = fs::read_to_string(dir.path().join(".env.example"))?;
+    assert!(!text.contains("never-in-yaml") && !env.contains("never-in-yaml"));
+    assert!(env.contains("TANZANITE_PARAMETER_SEARCH_KEY_URLENCODED"));
+    let doc: Value = serde_yaml::from_str(&text)?;
+    let services = &doc["services"];
+    let node = &services["search"];
+    assert_eq!(node["environment"]["discovery.type"], "single-node");
+    assert_eq!(node["environment"]["xpack.security.enabled"], "true");
+    assert_eq!(
+        node["volumes"][0]["target"],
+        "/usr/share/elasticsearch/data"
+    );
+    let check = node["healthcheck"]["test"][1].as_str().unwrap();
+    assert!(check.contains("$$ELASTIC_PASSWORD") && check.contains("wait_for_status=yellow"));
+    let worker = &services["worker"];
+    assert_eq!(
+        worker["depends_on"]["search"]["condition"],
+        "service_healthy"
+    );
+    let vars = &worker["environment"];
+    assert_eq!(vars["SEARCH_HTTP"], "http://search:9200");
+    let url = vars["ELASTICSEARCH_URL"].as_str().unwrap();
+    assert_eq!(vars["CATALOG_ELASTICSEARCH_URL"], url);
+    assert_eq!(
+        services["backend"]["environment"]["ConnectionStrings__search"],
+        url
+    );
+    assert!(url.starts_with("http://elastic:") && url.ends_with("@search:9200"));
+    assert!(url.contains("TANZANITE_PARAMETER_SEARCH_KEY_URLENCODED"));
+    Ok(())
+}
+
+#[cfg(feature = "valkey")]
+#[test]
+fn valkey_publishes_a_redis_compatible_uri_under_its_own_keys() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Host::new();
+    let key = host.add_secret("cache-key").default("never-in-yaml");
+    let cache = host.add_valkey_password("cache", key).data_volume();
+    host.add_container("worker", "example/worker")
+        .reference(cache)
+        .wait(cache);
+    host.add_process("backend", "dotnet")
+        .publish_image("example/backend")
+        .reference_as(cache, "sessions");
+    let text = fs::read_to_string(host.build()?.publish(dir.path())?)?;
+    let env = fs::read_to_string(dir.path().join(".env.example"))?;
+    assert!(!text.contains("never-in-yaml") && !env.contains("never-in-yaml"));
+    assert!(env.contains("TANZANITE_PARAMETER_CACHE_KEY_URLENCODED"));
+    let doc: Value = serde_yaml::from_str(&text)?;
+    let services = &doc["services"];
+    let server = &services["cache"];
+    assert_eq!(server["volumes"][0]["target"], "/data");
+    assert!(server["command"][2]
+        .as_str()
+        .unwrap()
+        .contains("$$VALKEY_PASSWORD"));
+    let check = server["healthcheck"]["test"][1].as_str().unwrap();
+    assert!(check.contains("$$VALKEY_PASSWORD") && check.contains("valkey-cli ping"));
+    let worker = &services["worker"];
+    assert_eq!(
+        worker["depends_on"]["cache"]["condition"],
+        "service_healthy"
+    );
+    let vars = &worker["environment"];
+    assert!(vars["REDIS_URL"].is_null());
+    let uri = vars["VALKEY_URL"].as_str().unwrap();
+    assert_eq!(vars["CACHE_VALKEY_URL"], uri);
+    assert_eq!(
+        services["backend"]["environment"]["ConnectionStrings__sessions"],
+        uri
+    );
+    assert!(uri.starts_with("redis://default:") && uri.ends_with("@cache:6379/0"));
+    assert!(uri.contains("TANZANITE_PARAMETER_CACHE_KEY_URLENCODED"));
+    Ok(())
+}
+
 #[cfg(feature = "mongodb")]
 #[test]
 fn mongodb_publishes_lazy_databases_and_escaped_credentials() -> Result<()> {
