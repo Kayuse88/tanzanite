@@ -9,6 +9,7 @@ import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { messages } from '../adapter';
 import { selectHost } from '../cargo';
+import { debugInfo, Generations, resourceConfig, type DebugTarget } from '../debug';
 import { listTargets, selectTarget, type Target } from '../sessions';
 
 test('DAP reader preserves split UTF-8 characters and multiple frames', async () => {
@@ -103,4 +104,50 @@ test('discovers private local sessions, rechecks PIDs and never returns credenti
         fs.chmodSync(dir, 0o755);
         await assert.rejects(listTargets(workspace), /private/);
     }
+});
+
+test('automatic target data cannot select executables, endpoints outside loopback or another language', () => {
+    const id = randomUUID();
+    const web: Target = { kind: 'process', name: 'web-1', language: 'javascript', runId: randomUUID(),
+        resource: 'web', program: '/untrusted', pid: 1024 };
+    const input = { id, adapter: 'node' as const, port: 31010, program: 'arbitrary', address: 'elsewhere' };
+    const debug = debugInfo(web, input)!;
+    assert.deepEqual(debug, { id, adapter: 'node', port: 31010 });
+    const config = resourceConfig({ ...web, debug }, false);
+    assert.equal(config.type, 'node');
+    assert.equal(config.request, 'attach');
+    assert.equal(config.address, '127.0.0.1');
+    assert.equal(config.program, undefined);
+    assert.equal(config.continueOnAttach, true);
+    for (const port of [-1, 0, 65536, 1.3]) assert.throws(() => debugInfo(web, { ...input, port }));
+    assert.throws(() => debugInfo(web, { ...input, id: 'bad' }));
+    assert.throws(() => debugInfo({ ...web, kind: 'host' }, input));
+    assert.throws(() => debugInfo({ ...web, language: 'rust' }, input));
+    assert.throws(() => debugInfo({ ...web, name: '${command:untrusted}' }, input));
+    assert.equal(debugInfo(web), undefined);
+    const python: DebugTarget = { ...web, language: 'python', debug: { adapter: 'debugpy', id, port: 31622 } };
+    assert.equal(resourceConfig(python, true).type, 'debugpy');
+    assert.equal(resourceConfig(python, false).type, 'tanzanite');
+    assert.deepEqual(resourceConfig(python, false).connect, { host: '127.0.0.1', port: 31622 });
+});
+
+test('one attach per replica generation and no stale Rust PID on restart', () => {
+    const generations = new Generations();
+    const item = (name: string, pid: number): DebugTarget => ({ kind: 'process', name, resource: 'api',
+        language: 'rust', runId: 'run', program: 'api', pid, debug: { adapter: 'lldb', id: randomUUID() } });
+    const first = item('api-1', 42);
+    const second = item('api-2', 43);
+    const restarted = item('api-1', 42);
+    assert.deepEqual(generations.update([first, second]).added, [first, second]);
+    assert.deepEqual(generations.update([second, first]).added, []);
+    assert.throws(() => generations.update([first, first]));
+    assert.deepEqual(generations.update([restarted, second]), { added: [restarted], removed: [first.debug.id] });
+    assert.equal(generations.get(first.debug.id), undefined);
+    assert.throws(() => selectTarget([restarted], first.name, first.debug.id, first.pid), /restarted/);
+    assert.throws(() => selectTarget([first], first.name, first.debug.id, second.pid), /restarted/);
+    assert.equal(selectTarget([first], first.name, first.debug.id, first.pid), first);
+    const rust = resourceConfig(first, true);
+    assert.equal(rust.resource, first.name);
+    assert.equal(rust.runId, 'run');
+    assert.equal(rust.type, 'tanzanite');
 });

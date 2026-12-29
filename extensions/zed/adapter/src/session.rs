@@ -2,12 +2,11 @@
 use std::{
     env, fs,
     net::{Ipv4Addr, SocketAddrV4},
-    num::NonZeroU32,
+    num::{NonZeroU16, NonZeroU32},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-#[cfg(windows)]
 use anyhow::Context;
 use anyhow::{bail, ensure, Result};
 use reqwest::{redirect::Policy, Client, Method, Response, StatusCode};
@@ -107,7 +106,7 @@ pub fn owned(workspace: &Path, run_id: &str) -> Result<Option<Session>> {
 }
 
 #[derive(Deserialize)]
-struct Snapshot {
+pub struct Snapshot {
     version: u8,
     run_id: String,
     targets: Vec<Target>,
@@ -119,9 +118,40 @@ struct Target {
     name: String,
     resource: Option<String>,
     language: String,
+    debug: Option<DebugInfo>,
     pid: NonZeroU32,
     #[serde(rename = "program")]
     _program: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DebugInfo {
+    id: String,
+    adapter: String,
+    port: Option<NonZeroU16>,
+}
+
+/// Only adapters for matching languages on an owned local process are automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Rust(u32),
+    Python(u16),
+    JavaScript(u16),
+}
+
+impl Target {
+    fn backend(&self) -> Option<Backend> {
+        let info = self.debug.as_ref()?;
+        if self.kind != "process" || !valid_id(&info.id) {
+            return None;
+        }
+        match (self.language.as_str(), info.adapter.as_str(), info.port) {
+            ("rust", "lldb", None) => Some(Backend::Rust(self.pid.get())),
+            ("python", "debugpy", Some(port)) => Some(Backend::Python(port.get())),
+            ("javascript", "node", Some(port)) => Some(Backend::JavaScript(port.get())),
+            _ => None,
+        }
+    }
 }
 
 impl Session {
@@ -147,11 +177,17 @@ impl Session {
     }
 
     pub async fn stop(&self) -> Result<()> {
-        self.control(Method::POST, "stop").await?;
+        // Zed can stop the coordinator and its LLDB child concurrently.
+        // Their shutdown requests may race with descriptor removal.
+        if let Err(error) = self.control(Method::POST, "stop").await {
+            if owned(&self.workspace, &self.run_id)?.is_some() {
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
-    async fn targets(self) -> Result<Snapshot> {
+    pub async fn targets(self) -> Result<Snapshot> {
         let mut response = self.control(Method::GET, "debug/targets").await?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await? {
@@ -183,6 +219,26 @@ impl Session {
 }
 
 impl Snapshot {
+    pub fn has_javascript(&self) -> bool {
+        self.targets.iter().any(|t| t.language == "javascript")
+    }
+
+    pub fn resources(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.targets.iter().filter_map(|t| {
+            t.backend()?;
+            Some((t.name.as_str(), t.debug.as_ref()?.id.as_str()))
+        })
+    }
+
+    // A resource may have restarted since the coordinator requested this session.
+    pub fn backend(&self, resource: &str, id: &str) -> Result<Backend> {
+        self.targets
+            .iter()
+            .find(|t| t.name == resource && t.debug.as_ref().is_some_and(|info| info.id == id))
+            .and_then(Target::backend)
+            .context("This resource is no longer waiting for this debugger")
+    }
+
     fn select(&self, resource: Option<&str>) -> Result<u32> {
         let mut matches = self.targets.iter().filter(|target| match resource {
             Some(name) => target.kind == "process" && target.name == name,
@@ -256,6 +312,42 @@ pub async fn attach(workspace: &Path, run_id: Option<&str>, resource: Option<&st
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn automatic_attach_checks_run_instance_and_backend() {
+        let rust = Uuid::new_v4().to_string();
+        let js = Uuid::new_v4().to_string();
+        let py = Uuid::new_v4().to_string();
+        let snapshot: Snapshot = serde_json::from_value(json!({
+            "version": 1, "run_id": "test", "targets": [
+                {"kind":"host", "name":"host", "language":"rust", "pid":1, "program":"demo"},
+                {"kind":"process", "name":"api-2", "resource":"api", "language":"rust", "pid":2, "program":"api",
+                    "debug":{"id":rust, "adapter":"lldb"}},
+                {"kind":"process", "name":"web", "resource":"web", "language":"javascript", "pid":3, "program":"node",
+                    "debug":{"id":js, "adapter":"node", "port":8000}},
+                {"kind":"process", "name":"jobs", "resource":"jobs", "language":"python", "pid":4, "program":"python",
+                    "debug":{"id":py, "adapter":"debugpy", "port":9000}},
+                {"kind":"process", "name":"other", "resource":"other", "language":"python", "pid":5, "program":"other",
+                    "debug":{"id":Uuid::new_v4().to_string(), "adapter":"node", "port":8000}},
+                {"kind":"process", "name":"manual", "resource":"manual", "language":"rust", "pid":6, "program":"manual"}
+            ]
+        })).unwrap();
+        assert_eq!(snapshot.resources().count(), 3);
+        assert_eq!(snapshot.backend("api-2", &rust).unwrap(), Backend::Rust(2));
+        assert_eq!(
+            snapshot.backend("web", &js).unwrap(),
+            Backend::JavaScript(8000)
+        );
+        assert_eq!(
+            snapshot.backend("jobs", &py).unwrap(),
+            Backend::Python(9000)
+        );
+        assert!(snapshot.backend("api", &rust).is_err());
+        assert!(snapshot.backend("api-2", &js).is_err());
+        assert!(snapshot
+            .backend("jobs", &Uuid::new_v4().to_string())
+            .is_err());
+    }
 
     #[test]
     fn rejects_wrong_run_or_stale_host_pid() -> Result<()> {

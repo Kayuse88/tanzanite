@@ -16,6 +16,7 @@ mod compose;
 mod control;
 mod dashboard;
 mod dcp;
+mod debug;
 mod discovery;
 mod environment;
 mod health;

@@ -38,9 +38,13 @@ export interface Configuration {
     env?: Record<string, string>;
     args?: string[];
     stopOnEntry?: boolean;
+    noDebug?: boolean;
+    tanzaniteInstance?: string;
+    expectedPid?: number;
 }
 
-export const reserved = ['TANZANITE_CLI_PARENT', 'TANZANITE_PUBLISH_DIR', 'TANZANITE_PUBLISH_MODE'];
+export const reserved = ['TANZANITE_CLI_PARENT', 'TANZANITE_PUBLISH_DIR', 'TANZANITE_PUBLISH_MODE',
+    'TANZANITE_DEBUG_SESSION', 'TANZANITE_DEBUG_LANGUAGES'];
 const exec = promisify(execFile);
 
 async function cargo(root: string, args: string[], signal?: AbortSignal): Promise<string> {
@@ -76,7 +80,7 @@ export function selectHost({ manifest, packages }: Pick<Project, 'manifest' | 'p
     return { pkg, name };
 }
 
-export async function launch(root: string, config: Configuration, runtimeDir: string, signal: AbortSignal) {
+export async function launch(root: string, config: Configuration, runtimeDir: string, signal: AbortSignal, editorRun?: string) {
     if (config.resource !== undefined || config.runId !== undefined) {
         throw new Error('Use attach for a resource or an existing runId.');
     }
@@ -101,6 +105,11 @@ export async function launch(root: string, config: Configuration, runtimeDir: st
         TANZANITE_WORKSPACE: projectInfo.workspace, TANZANITE_HOST_DIR: cwd, TANZANITE_APPHOST_DIR: cwd,
     };
     for (const key of reserved) delete env[key];
+    if (editorRun && !config.noDebug) {
+        env.TANZANITE_RUN_ID = editorRun;
+        env.TANZANITE_DEBUG_SESSION = editorRun;
+        env.TANZANITE_DEBUG_LANGUAGES = 'rust,javascript,python';
+    }
     if (config.runtime) env.TANZANITE_RUNTIME = config.runtime;
-    return { program, cwd, env, args: config.args, stopOnEntry: config.stopOnEntry };
+    return { program, cwd, env, args: config.args, stopOnEntry: config.stopOnEntry, noDebug: config.noDebug };
 }

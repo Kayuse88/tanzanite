@@ -5,7 +5,7 @@
     "request": {
       "type": "string",
       "enum": ["launch", "attach"],
-      "description": "Launch a Host or attach to a running Host or service."
+      "description": "Launch a Host with automatic debugging for Rust, Node.js and Python resources, or attach LLDB to a running Host or native service."
     },
     "manifestPath": {
       "type": "string",
@@ -33,6 +33,16 @@
       "type": "string",
       "minLength": 1,
       "description": "Path to the LLVM lldb-dap executable."
+    },
+    "jsDebugPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path to the standalone vscode-js-debug dapDebugServer.js file or js-debug-adapter executable."
+    },
+    "debugpyPath": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path to a directory containing the debugpy package, used when the service interpreter cannot import debugpy."
     },
     "stopOnEntry": {
       "type": "boolean",

@@ -1,7 +1,7 @@
 {
   "name": "tanzanite",
   "displayName": "Tanzanite",
-  "description": "Launch a Tanzanite Host and attach LLDB to local Hosts, services and replicas.",
+  "description": "Debug a Tanzanite Host and its Rust, Node.js and Python services together.",
   "version": "0.1.0",
   "publisher": "Kayuse88",
   "license": "MIT",
@@ -57,7 +57,8 @@
     "breakpoints": [
       { "language": "rust" },
       { "language": "c" },
-      { "language": "cpp" }
+      { "language": "cpp" },
+      { "language": "python" }
     ],
     "debuggers": [
       {

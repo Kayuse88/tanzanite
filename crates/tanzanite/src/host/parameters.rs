@@ -145,6 +145,13 @@ impl Parameters {
 
     // DCP passes its inherited environment on to local executables. Only the
     // variables explicitly mapped to each consumer should reach that workload.
+    pub(super) fn inherited(&self, key: &str) -> Option<String> {
+        if self.source_keys.contains(key) {
+            return None;
+        }
+        env::var(key).ok()
+    }
+
     pub(crate) fn remove_sources(&self, command: &mut Command) {
         for key in &self.source_keys {
             command.env_remove(key);

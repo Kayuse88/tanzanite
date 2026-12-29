@@ -32,6 +32,9 @@ impl Process {
         parameters.remove_sources(&mut command);
         command
             .env_remove("TANZANITE_CLI_PARENT")
+            .env_remove("TANZANITE_DEBUG_SESSION")
+            .env_remove("TANZANITE_DEBUG_LANGUAGES")
+            .env_remove("TANZANITE_DEBUGPY_PATH")
             .env_remove("TANZANITE_BUNDLED_CLI")
             .env_remove("TANZANITE_DCP_PATH")
             .env_remove("DCP_SECURE_TOKEN")
@@ -65,11 +68,18 @@ impl Process {
     }
 
     #[cfg(unix)]
-    fn signal_group(&self, signal: Signal) -> Result<()> {
-        let group = Pid::from_raw(self.pid.try_into()?).context("invalid process group")?;
-        match kill_process_group(group, signal) {
+    fn group(&self) -> rustix::io::Result<Pid> {
+        i32::try_from(self.pid)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or(rustix::io::Errno::INVAL)
+    }
+
+    #[cfg(unix)]
+    fn signal_group(&self, signal: Signal) -> rustix::io::Result<()> {
+        match kill_process_group(self.group()?, signal) {
             Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-            Err(error) => Err(error).context("signal workload process group"),
+            Err(error) => Err(error),
         }
     }
 
@@ -83,7 +93,21 @@ impl Process {
         if first_wait {
             // A launcher may exit before its workers and leave pipes open.
             // Do this immediately after reaping, never on a later cached wait.
-            self.signal_group(Signal::KILL)?;
+            let cleanup = self.signal_group(Signal::KILL);
+            // On Darwin killpg can return EPERM when the last descendant
+            // is exiting. Only accept a confirmed disappearance, and never
+            // send a second signal to a potentially reused group ID.
+            #[cfg(target_os = "macos")]
+            let cleanup = if cleanup == Err(rustix::io::Errno::PERM) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                match rustix::process::test_kill_process_group(self.group()?) {
+                    Err(rustix::io::Errno::SRCH) => Ok(()),
+                    _ => cleanup,
+                }
+            } else {
+                cleanup
+            };
+            cleanup.context("clean up workload process group")?;
         }
         // An escaped descendant may retain a pipe indefinitely.
         let drained = timeout(Duration::from_secs(2), async {
@@ -104,10 +128,13 @@ impl Process {
         if self.child.id().is_some() {
             #[cfg(unix)]
             {
-                self.signal_group(Signal::TERM)?;
+                self.signal_group(Signal::TERM)
+                    .context("stop workload process group")?;
                 match timeout(Duration::from_secs(3), self.wait()).await {
                     Ok(result) => return result.map(|_| ()),
-                    Err(_) if self.child.id().is_some() => self.signal_group(Signal::KILL)?,
+                    Err(_) if self.child.id().is_some() => self
+                        .signal_group(Signal::KILL)
+                        .context("kill workload process group")?,
                     Err(_) => (),
                 }
             }

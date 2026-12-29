@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { listTargets } from './sessions';
+import { ApplicationSession } from './orchestration';
 
 function singleFolder(): vscode.WorkspaceFolder | undefined {
     const folders = vscode.workspace.workspaceFolders;
@@ -49,6 +50,7 @@ async function attach() {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+    const applications = new Map<string, ApplicationSession>();
     context.subscriptions.push(
         vscode.commands.registerCommand('tanzanite.attach', () =>
             attach().catch(error => vscode.window.showErrorMessage(error.message))
@@ -76,9 +78,20 @@ export function activate(context: vscode.ExtensionContext) {
             createDebugAdapterDescriptor(session) {
                 const folder = session.workspaceFolder ?? singleFolder();
                 if (!folder) throw new Error('Open the project workspace folder before debugging.');
+                const config = session.configuration;
+                const owner = session.parentSession && applications.get(session.parentSession.id);
+                if (config.request === 'launch' && !config.noDebug && !owner) {
+                    const application = new ApplicationSession(session, folder, () => applications.delete(session.id));
+                    applications.set(session.id, application);
+                    return new vscode.DebugAdapterInlineImplementation(application);
+                }
+                const port = owner?.pythonPort(config.tanzaniteInstance);
+                if (port) return new vscode.DebugAdapterServer(port, '127.0.0.1');
                 const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1' };
                 if (session.configuration.lldbPath) env.TANZANITE_LLDB_DAP = session.configuration.lldbPath;
-                return new vscode.DebugAdapterExecutable(process.execPath, [context.asAbsolutePath('dist/adapter.js')], {
+                const args = [context.asAbsolutePath('dist/adapter.js')];
+                if (owner && config.request === 'launch') args.push(folder.uri.fsPath, owner.runId);
+                return new vscode.DebugAdapterExecutable(process.execPath, args, {
                     cwd: folder.uri.fsPath,
                     env
                 });

@@ -117,12 +117,12 @@ Use the returned run ID with `tanzanite wait web --run <id> --json`, `tanzanite 
 
 ## Debug in Zed or VS Code
 
-The [editor extensions](extensions/README.md) launch the Rust Host with Cargo and LLDB and attach to running native services by name. They use the Host's authenticated debug API directly, so you can start the Host with `cargo run` and debug without installing the Tanzanite CLI.
+Start one **Tanzanite** launch in either [editor extension](extensions/README.md) to debug the Host and its local Rust, Node.js and Python services together. Both Rust DCP and Microsoft DCP use the same resource declarations. Each replica gets a child session that reconnects when you restart the resource. No `.debug()` calls or Tanzanite CLI installation are needed.
 
 - In **VS Code**, install the [TypeScript extension](extensions/vscode/README.md). Choose **Tanzanite** in Run and Debug or run **Tanzanite: Attach to Running Target**.
 - In **Zed**, install the [Rust extension](extensions/zed/README.md). Use the **Tanzanite** adapter in [debug.json](extensions/zed/examples/debug.json) and run **debugger: start**.
 
-See the [debugging guide](docs/debugging.md) for installation, the Hello HTTP walkthrough, replicas and the optional CLI adapter.
+Use the SDK from this checkout. See the [debugging guide](docs/debugging.md) for language debugger requirements, the Hello HTTP walkthrough, manual native attach and the optional CLI adapter.
 
 ## Local dashboard
 

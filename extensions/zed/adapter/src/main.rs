@@ -1,48 +1,32 @@
-//! Native stdio adapter for Zed. LLDB owns the debugger protocol except for
-//! target selection and the lifetime of a Tanzanite launch.
+//! One native Tanzanite DAP process per Zed session. Zed reuses the parent's
+//! adapter binary and only supplies child configuration in launch/attach.
+mod backends;
+mod coordinator;
 mod project;
 mod protocol;
 mod session;
 mod target;
 
-use std::{collections::VecDeque, env, path::Path, process::Stdio, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    env,
+    path::Path,
+    time::Duration,
+};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use tokio::{
     io::{self, AsyncWriteExt},
-    process::{Child, ChildStdin, Command},
     sync::mpsc::Receiver,
     time::timeout,
 };
+use uuid::Uuid;
 
+use backends::Connection;
 use protocol::{packets, send};
+use session::Backend;
 use target::Target;
-
-fn start_lldb() -> Result<Child> {
-    let spawn = |cmd: &mut Command| {
-        for key in target::RESERVED {
-            cmd.env_remove(key);
-        }
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-    };
-    if let Some(path) = env::var_os("TANZANITE_LLDB_DAP") {
-        return spawn(&mut Command::new(path)).context("Cannot start the configured lldb-dap");
-    }
-    let result = spawn(&mut Command::new("lldb-dap"));
-    #[cfg(target_os = "macos")]
-    let result = match result {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            spawn(Command::new("xcrun").arg("lldb-dap"))
-        }
-        other => other,
-    };
-    result.context("Cannot start lldb-dap. Install LLVM or set lldbPath.")
-}
 
 async fn interrupted() -> Result<()> {
     #[cfg(unix)]
@@ -59,105 +43,204 @@ async fn interrupted() -> Result<()> {
     Ok(())
 }
 
+fn auto_launch(initialize: &Value, message: &Value) -> bool {
+    initialize["arguments"]["supportsStartDebuggingRequest"] == true
+        && message["command"] == "launch"
+        && message["arguments"]["__tanzaniteRun"].is_null()
+        && message["arguments"]["noDebug"] != true
+}
+
 struct Bridge {
-    input: ChildStdin,
-    output: Receiver<Result<Value>>,
+    backend: Connection,
     target: Target,
+    profile: Value,
+    seq: u64,
     last_request: u64,
-    last_response: u64,
+    // The synthetic initialize and capabilities packets shift adapter sequence numbers.
+    reverse: HashMap<u64, Value>,
 }
 
 impl Bridge {
-    async fn reject(&mut self, message: &Value, error: &str) -> Result<()> {
-        self.last_response += 1;
-        send(
-            &mut io::stdout(),
-            &json!({
-                "type":"response", "seq":self.last_response, "request_seq":message["seq"],
-                "command":message["command"], "success":false, "message":error,
-                "body":{"error":{"id":1, "format":error, "showUser":true}},
-            }),
-        )
-        .await
+    async fn prepare(root: &Path, message: &mut Value) -> Result<Self> {
+        let profile = message["arguments"].clone();
+        let run = profile
+            .get("__tanzaniteRun")
+            .map(|id| Uuid::parse_str(id.as_str().unwrap_or("")).context("Invalid debugger run ID"))
+            .transpose()?;
+        let (backend, target) = match (message["command"].as_str(), run) {
+            (Some("attach"), Some(run)) => {
+                let project =
+                    project::Project::discover(root, profile["manifestPath"].as_str()).await?;
+                let id = profile["__tanzaniteTarget"]
+                    .as_str()
+                    .context("Missing target identifier")?;
+                let resource = profile["resource"].as_str().context("Missing resource")?;
+                let snapshot = session::owned(&project.workspace, &run.to_string())?
+                    .context("The original Host has stopped")?
+                    .targets()
+                    .await?;
+                let backend = match snapshot.backend(resource, id)? {
+                    Backend::Rust(pid) => {
+                        message["arguments"] = json!({"pid":pid,"stopOnEntry":false});
+                        // DCP delivers these to managed services during a
+                        // stop/restart. Let the process handle them directly.
+                        #[cfg(unix)]
+                        {
+                            message["arguments"]["postRunCommands"] =
+                                json!(["process handle -p true -s false -n false SIGTERM SIGINT"]);
+                        }
+                        Connection::lldb()?
+                    }
+                    Backend::JavaScript(port) => {
+                        Connection::javascript(port, root, message).await?
+                    }
+                    Backend::Python(port) => Connection::python(port, message).await?,
+                };
+                (backend, Target::Attached)
+            }
+            _ => (
+                Connection::lldb()?,
+                target::prepare(root, message, run).await?,
+            ),
+        };
+        Ok(Self {
+            backend,
+            target,
+            profile,
+            seq: 1,
+            last_request: message["seq"].as_u64().unwrap_or(2),
+            reverse: HashMap::new(),
+        })
     }
 
-    async fn run(&mut self, root: &Path) -> Result<Option<Value>> {
-        let mut editor = packets(io::stdin());
-        let mut queued = VecDeque::new();
-        let mut stdout = io::stdout();
+    async fn emit(&mut self, mut packet: Value) -> Result<()> {
+        self.seq += 1;
+        if packet["type"] == "request" {
+            self.reverse.insert(self.seq, packet["seq"].clone());
+            if packet["command"] == "startDebugging" {
+                let server = self
+                    .backend
+                    .js_port
+                    .context("Unsupported nested debug adapter request")?;
+                let config = &mut packet["arguments"]["configuration"];
+                for key in [
+                    "manifestPath",
+                    "__tanzaniteRun",
+                    "__tanzaniteTarget",
+                    "resource",
+                ] {
+                    if let Some(value) = self.profile.get(key) {
+                        config[key] = value.clone();
+                    }
+                }
+                config["__tanzaniteJs"] = json!(server);
+            }
+        }
+        packet["seq"] = json!(self.seq);
+        send(&mut io::stdout(), &packet).await
+    }
+
+    async fn start(&mut self, response: Value, launch: &Value) -> Result<()> {
+        if response["success"] != true {
+            let text = response["message"]
+                .as_str()
+                .unwrap_or("Debugger initialization failed");
+            self.emit(error_packet(launch, text)).await?;
+            bail!("{text}");
+        }
+        let mut caps = response["body"].clone();
+        if caps.is_object() {
+            caps["supportsRestartRequest"] = json!(false);
+            caps["supportsTerminateRequest"] = json!(false);
+            caps["supportTerminateDebuggee"] = json!(false);
+            self.emit(json!({
+                "type":"event", "event":"capabilities", "body":{"capabilities":caps}
+            }))
+            .await?;
+        }
+        send(&mut self.backend.input, launch).await
+    }
+
+    async fn run(
+        &mut self,
+        initialize: &Value,
+        launch: &Value,
+        mut editor: Receiver<Result<Value>>,
+        mut queued: VecDeque<Value>,
+    ) -> Result<Option<Value>> {
+        // The backend only becomes known after launch. Replay initialize and
+        // report its precise capabilities over DAP once the adapter responds.
+        send(&mut self.backend.input, initialize).await?;
+        let mut initialized = false;
+        let startup = tokio::time::sleep(Duration::from_secs(15));
+        tokio::pin!(startup);
         loop {
             let mut message = tokio::select! {
-                response = self.output.recv() => {
-                    let Some(mut response) = response.transpose()? else { return Ok(None) };
-                    self.last_response = response["seq"].as_u64().unwrap_or(self.last_response);
-                    if response["type"] == "response" && response["command"] == "initialize" && response["body"].is_object() {
-                        // Restart would reuse a stale run ID and bypass Cargo.
-                        response["body"]["supportsRestartRequest"] = json!(false);
-                        response["body"]["supportsTerminateRequest"] = json!(false);
+                _ = &mut startup, if !initialized => {
+                    self.emit(error_packet(launch, "Debugger initialization timed out")).await?;
+                    return Ok(None);
+                }
+                response = self.backend.output.recv() => {
+                    let Some(response) = response.transpose()? else {
+                        if !initialized {
+                            self.emit(error_packet(launch, "Debugger exited during initialization")).await?;
+                        }
+                        return Ok(None);
+                    };
+                    if response["type"] == "response" && response["command"] == "initialize" {
+                        self.start(response, launch).await?;
+                        initialized = true;
+                    } else {
+                        self.emit(response).await?;
                     }
-                    send(&mut stdout, &response).await?;
                     continue;
                 }
                 request = async {
-                    match queued.pop_front() {
-                        Some(request) => Some(Ok(request)),
-                        None => editor.recv().await,
+                    if initialized {
+                        if let Some(next) = queued.pop_front() {
+                            return Some(Ok(next));
+                        }
                     }
+                    editor.recv().await
                 } => {
                     let Some(request) = request.transpose()? else { return Ok(None) };
                     request
                 }
             };
-            self.last_request = message["seq"].as_u64().unwrap_or(self.last_request);
-            if message["type"] != "request" {
-                send(&mut self.input, &message).await?;
+            if message["type"] == "request" && message["command"] == "disconnect" {
+                return Ok(Some(message));
+            }
+            if !initialized {
+                ensure!(
+                    queued.len() < 64,
+                    "Too many messages before debugger initialization"
+                );
+                queued.push_back(message);
                 continue;
             }
-            match message["command"].as_str() {
-                Some("disconnect") => return Ok(Some(message)),
-                Some("restart" | "terminate") => {
-                    self.reject(
-                        &message,
-                        "Disconnect the debugger before starting a new session.",
-                    )
-                    .await?;
-                }
-                Some("launch" | "attach") => {
-                    if !matches!(self.target, Target::Pending) {
-                        self.reject(&message, "Start a new session to change the target.")
-                            .await?;
-                        continue;
-                    }
-                    // Zed may disconnect while Cargo is still building. Dropping
-                    // the future also stops Cargo, before any Host can launch.
-                    let outcome = {
-                        let prepare = target::prepare(root, &mut message);
-                        tokio::pin!(prepare);
-                        loop {
-                            tokio::select! {
-                                next = editor.recv() => {
-                                    let Some(next) = next.transpose()? else { return Ok(None) };
-                                    if next["type"] == "request" && next["command"] == "disconnect" {
-                                        return Ok(Some(next));
-                                    }
-                                    anyhow::ensure!(queued.len() < 16, "Too many requests before launch");
-                                    queued.push_back(next);
-                                }
-                                result = &mut prepare => break result,
-                            }
-                        }
-                    };
-                    match outcome {
-                        Ok(target) => self.target = target,
-                        Err(error) => {
-                            self.reject(&message, &format!("{error:#}")).await?;
-                            continue;
-                        }
-                    }
-                    send(&mut self.input, &message).await?;
-                }
-                _ => send(&mut self.input, &message).await?,
+            self.last_request = message["seq"].as_u64().unwrap_or(self.last_request);
+            if message["type"] == "response" {
+                let seq = message["request_seq"]
+                    .as_u64()
+                    .context("Missing reverse response ID")?;
+                message["request_seq"] = self
+                    .reverse
+                    .remove(&seq)
+                    .context("Unknown reverse response ID")?;
+            } else if message["type"] == "request"
+                && matches!(
+                    message["command"].as_str(),
+                    Some("restart" | "terminate" | "launch" | "attach")
+                )
+            {
+                self.emit(error_packet(
+                    &message,
+                    "Disconnect the session before changing the target.",
+                ))
+                .await?;
+                continue;
             }
+            send(&mut self.backend.input, &message).await?;
         }
     }
 
@@ -169,19 +252,18 @@ impl Bridge {
             })
         });
         let owned = self.target.disconnect(&mut request)?;
-        send(&mut self.input, &request).await?;
-        self.input.shutdown().await?;
         let drain = async {
-            while let Some(message) = self.output.recv().await {
+            send(&mut self.backend.input, &request).await?;
+            while let Some(message) = self.backend.output.recv().await {
                 let message = message?;
                 if message["type"] == "response" && message["command"] == "disconnect" {
                     return Ok(message);
                 }
                 if explicit {
-                    send(&mut io::stdout(), &message).await?;
+                    self.emit(message).await?;
                 }
             }
-            bail!("LLDB exited before acknowledging disconnect");
+            bail!("Debugger exited before acknowledging disconnect");
         };
         let shutdown = async {
             if let Some(session) = owned {
@@ -189,28 +271,82 @@ impl Bridge {
             }
             Ok::<_, anyhow::Error>(())
         };
-        // The client can close the adapter as soon as it receives the reply.
         let (reply, stopped) = tokio::join!(drain, shutdown);
         stopped?;
         if explicit {
-            send(&mut io::stdout(), &reply?).await?;
+            self.emit(reply?).await?;
         }
+        self.backend.input.shutdown().await.ok();
         Ok(())
     }
 }
 
+fn error_packet(message: &Value, text: &str) -> Value {
+    json!({"type":"response","seq":2,"request_seq":message["seq"],"command":message["command"],
+        "success":false,"message":text,"body":{"error":{"id":1,"format":text,"showUser":true}}})
+}
+
 async fn serve() -> Result<()> {
     let root = env::current_dir()?;
-    let mut lldb = start_lldb()?;
-    let mut bridge = Bridge {
-        input: lldb.stdin.take().context("Missing LLDB stdin")?,
-        output: packets(lldb.stdout.take().context("Missing LLDB stdout")?),
-        target: Target::Pending,
-        last_request: 0,
-        last_response: 0,
+    let mut editor = packets(io::stdin());
+    let Some(init) = editor.recv().await.transpose()? else {
+        return Ok(());
+    };
+    ensure!(
+        init["command"] == "initialize",
+        "Expected initialize request"
+    );
+    send(&mut io::stdout(), &json!({
+        "type":"response","seq":1,"command":"initialize","request_seq":init["seq"],"success":true,
+        "body":{"supportsConfigurationDoneRequest":true,"supportsConditionalBreakpoints":true,
+            "supportsHitConditionalBreakpoints":true,"supportsLogPoints":true,
+            "supportsEvaluateForHovers":true,"supportsSetVariable":true}
+    })).await?;
+    let Some(mut message) = editor.recv().await.transpose()? else {
+        return Ok(());
+    };
+    if message["command"] == "disconnect" {
+        return acknowledge(&message).await;
+    }
+    ensure!(
+        matches!(message["command"].as_str(), Some("launch" | "attach")),
+        "Expected launch or attach"
+    );
+    if auto_launch(&init, &message) {
+        return coordinator::run(&root, message, editor).await;
+    }
+    let mut queued = VecDeque::new();
+    let outcome = {
+        let prepare = Bridge::prepare(&root, &mut message);
+        tokio::pin!(prepare);
+        loop {
+            tokio::select! {
+                next = editor.recv() => {
+                    let Some(next) = next.transpose()? else { return Ok(()) };
+                    if next["command"] == "disconnect" {
+                        return acknowledge(&next).await;
+                    }
+                    ensure!(queued.len() < 64, "Too many messages before launch");
+                    queued.push_back(next);
+                }
+                result = &mut prepare => break result,
+                _ = interrupted() => return Ok(()),
+            }
+        }
+    };
+    let mut bridge = match outcome {
+        Ok(bridge) => bridge,
+        Err(error) => {
+            send(
+                &mut io::stdout(),
+                &error_packet(&message, &format!("{error:#}")),
+            )
+            .await?;
+            return Ok(());
+        }
     };
     let result = tokio::select! {
-        result = bridge.run(&root) => result,
+        result = bridge.run(&init, &message, editor, queued) => result,
         result = interrupted() => result.map(|_| None),
     };
     let reply = timeout(
@@ -218,13 +354,19 @@ async fn serve() -> Result<()> {
         bridge.disconnect(result.as_ref().ok().cloned().flatten()),
     )
     .await;
-    drop(bridge);
-    let status = timeout(Duration::from_secs(3), lldb.wait()).await;
+    let status = bridge.backend.finish().await;
     result?;
     reply.context("Debugger shutdown timed out")??;
-    let status = status.context("LLDB did not exit")??;
-    anyhow::ensure!(status.success(), "LLDB exited with {status}");
-    Ok(())
+    status
+}
+
+async fn acknowledge(request: &Value) -> Result<()> {
+    send(
+        &mut io::stdout(),
+        &json!({"type":"response","success":true,
+        "seq":2,"command":"disconnect","request_seq":request["seq"]}),
+    )
+    .await
 }
 
 fn main() -> Result<()> {
@@ -235,4 +377,26 @@ fn main() -> Result<()> {
     // Zed can leave stdin open after the disconnect response.
     runtime.shutdown_background();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_launches_one_coordinator_for_clients_with_child_sessions() {
+        let init = json!({"arguments":{"supportsStartDebuggingRequest":true}});
+        let launch = json!({"command":"launch","arguments":{}});
+        assert!(auto_launch(&init, &launch));
+        assert!(!auto_launch(&json!({"arguments":{}}), &launch));
+        assert!(!auto_launch(&init, &json!({"command":"attach"})));
+        assert!(!auto_launch(
+            &init,
+            &json!({"command":"launch","arguments":{"noDebug":true}})
+        ));
+        assert!(!auto_launch(
+            &init,
+            &json!({"command":"launch","arguments":{"__tanzaniteRun":"child"}})
+        ));
+    }
 }

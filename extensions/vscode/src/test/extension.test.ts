@@ -1,11 +1,12 @@
-// Run in an isolated VS Code extension host with examples/hello-http open.
+// Run in an isolated VS Code extension host with examples/hello-http or
+// the fixture from scripts/check_polyglot_dap.py open.
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { debug, workspace, Uri, Location, Position, SourceBreakpoint, type DebugSession } from 'vscode';
 import type { DebugProtocol as DAP } from '@vscode/debugprotocol';
-import { listTargets } from '../sessions';
+import { control, listTargets, sessions as hostSessions } from '../sessions';
 
 async function waitFor<T>(getValue: () => T | Promise<T>, description: string): Promise<NonNullable<T>> {
     const end = Date.now() + 120_000;
@@ -20,64 +21,140 @@ async function waitFor<T>(getValue: () => T | Promise<T>, description: string): 
 export async function run() {
     const folder = workspace.workspaceFolders?.[0];
     assert(folder, 'Open examples/hello-http to run this test');
-    const source = Uri.joinPath(folder.uri, 'src/main.rs');
-    const line = fs.readFileSync(source.fsPath, 'utf8').split('\n').findIndex(s => s.includes('host.add_rust_app'));
-    assert(line >= 0, 'Open examples/hello-http to run this test');
     assert(process.env.TANZANITE_RUNTIME_DIR, 'Set a private test runtime directory');
     const dir = path.join(process.env.TANZANITE_RUNTIME_DIR, 'sessions');
     const registered = () => fs.existsSync(dir) && fs.readdirSync(dir).some(file => file.endsWith('.json'));
     assert(!registered(), 'Use an empty test runtime directory');
-    const breakpoint = new SourceBreakpoint(new Location(source, new Position(line, 0)));
+    const breakpoints = new Map<string, SourceBreakpoint>();
     const sessions = new Map<string, DebugSession>();
-    let stopped: DAP.StoppedEvent['body'] | undefined;
-    let attached: DAP.AttachResponse | undefined;
-    const tracker = debug.registerDebugAdapterTrackerFactory('tanzanite', {
+    const attached = new Set<string>();
+    type Hit = { session: DebugSession; stop: DAP.StoppedEvent['body'] };
+    const stopped = new Map<string, Hit>();
+    const polyglot = fs.existsSync(path.join(folder.uri.fsPath, 'worker.py'));
+    const files = new Map([['Host', 'src/main.rs']]);
+    if (polyglot) {
+        files.set('api', 'api/src/main.rs');
+        files.set('web', 'web.js');
+        files.set('worker', 'worker.py');
+    }
+    for (const [name, file] of files) {
+        const source = Uri.joinPath(folder.uri, file);
+        const marker = polyglot ? 'BREAK' : 'host.add_rust_app';
+        const line = fs.readFileSync(source.fsPath, 'utf8').split('\n').findIndex(s => s.includes(marker));
+        assert(line >= 0, 'Missing breakpoint marker in ' + file);
+        breakpoints.set(name, new SourceBreakpoint(new Location(source, new Position(line, 0))));
+    }
+
+    const tracker = debug.registerDebugAdapterTrackerFactory('*', {
         createDebugAdapterTracker(session) {
-            const kind = session.configuration.request;
-            sessions.set(kind, session);
+            sessions.set(session.id, session);
+            console.log('Starting', session.name, session.type, session.parentSession?.name);
             return {
                 onDidSendMessage(message) {
-                    if (kind === 'launch' && message.event === 'stopped') stopped = message.body;
-                    if (message.type === 'response' && message.command === 'attach') attached = message;
-                }
+                    if (message.type === 'response' && message.command === 'attach' && message.success) {
+                        attached.add(session.id);
+                    }
+                    if (message.event === 'stopped') {
+                        console.log('Stopped', session.name, message.body.reason);
+                        stopped.set(session.id, { session, stop: message.body });
+                    }
+                    if (message.type === 'response' && !message.success) {
+                        console.warn('Failed', session.name, message.command, message.message);
+                    }
+                },
             };
         }
     });
     const terminated = debug.onDidTerminateDebugSession(session => {
-        sessions.delete(session.configuration.request);
+        console.log('Terminated', session.name);
+        sessions.delete(session.id);
+        stopped.delete(session.id);
+        attached.delete(session.id);
     });
-    debug.addBreakpoints([breakpoint]);
+    debug.addBreakpoints([...breakpoints.values()]);
     try {
-        assert(await debug.startDebugging(folder, {
-            type: 'tanzanite', request: 'launch', name: 'Launch Host', runtime: 'rust',
+        const launch = {
+            type: 'tanzanite', request: 'launch', name: 'Launch Host', runtime: process.env.TEST_RUNTIME || 'rust',
             env: { TANZANITE_DASHBOARD: '0' }
-        }));
-        const stop = await waitFor(() => stopped, 'Host breakpoint');
-        assert.equal(stop.reason, 'breakpoint');
-        const host = sessions.get('launch');
-        assert(host);
-        await host.customRequest('continue', { threadId: stop.threadId });
+        };
+        assert(await debug.startDebugging(folder, launch));
+        const root = Array.from(sessions.values()).find(s => !s.parentSession);
+        assert(root);
+        const verifyBreakpoint = async (name: string) => {
+            const hit: Hit = await waitFor(() => [...stopped.values()].find(entry => {
+                let child = entry.session;
+                while (child.parentSession && child.parentSession.id !== root.id) child = child.parentSession;
+                return child.parentSession?.id === root.id && child.name === 'Tanzanite: ' + name;
+            }), name + ' breakpoint');
+            const { session, stop } = hit;
+            stopped.delete(session.id);
+            assert.equal(stop.reason, 'breakpoint');
+            const stack: DAP.StackTraceResponse['body'] = await session.customRequest('stackTrace', { threadId: stop.threadId, levels: 1 });
+            const frame = stack.stackFrames[0];
+            assert(frame.source?.path);
+            const point = breakpoints.get(name)!;
+            assert.equal(fs.realpathSync(frame.source.path), fs.realpathSync(point.location.uri.fsPath));
+            assert.equal(frame.line, point.location.range.start.line + 1);
+            if (name === 'api') debug.removeBreakpoints([point]);
+            await session.customRequest('continue', { threadId: stop.threadId });
+            console.log('Verified', name, 'source breakpoint');
+            return session;
+        };
+        for (const name of files.keys()) await verifyBreakpoint(name);
         await waitFor(registered, 'Host registration');
-        const findWeb = async () => (await listTargets(folder.uri.fsPath)).find(target => target.name === 'web');
-        const web = await waitFor(findWeb, 'web registration');
-        assert(await debug.startDebugging(folder, {
-            type: 'tanzanite', request: 'attach', name: 'Attach to web',
-            resource: web.name, runId: web.runId
-        }));
-        const attach = await waitFor(() => attached, 'web attach');
-        assert.equal(attach.success, true, attach.message);
-        const service = sessions.get('attach');
-        assert(service);
-        await debug.stopDebugging(service);
-        await waitFor(() => !sessions.has('attach'), 'web detach');
-        assert.equal((await findWeb())?.pid, web.pid);
-        await debug.stopDebugging(host);
-        await waitFor(() => !sessions.has('launch'), 'Host shutdown');
+        const rustName = polyglot ? 'api' : 'web';
+        const attachedRust = () => waitFor(() => Array.from(sessions.values()).find(s =>
+            s.parentSession?.id === root.id && s.configuration.resource === rustName && attached.has(s.id)),
+            'automatic Rust attach');
+        const findRust = async () => (await listTargets(folder.uri.fsPath)).find(t => t.name === rustName);
+        if (polyglot) {
+            const api = await attachedRust();
+            const [host] = hostSessions(fs.realpathSync(folder.uri.fsPath), api.configuration.runId);
+            assert(host);
+            for (const name of ['worker', 'web']) {
+                const old = Array.from(sessions.values()).find(s => s.name === 'Tanzanite: ' + name);
+                assert(old);
+                await control(host, 'POST', `resources/${name}/restart`);
+                await verifyBreakpoint(name);
+                await waitFor(() => !sessions.has(old.id), 'old ' + name + ' shutdown');
+                assert.equal((await findRust())?.pid, api.configuration.expectedPid);
+                assert(sessions.has(api.id), 'Rust debugger disconnected on sibling restart');
+            }
+
+            await control(host, 'POST', 'resources/api/restart');
+            await waitFor(() => !sessions.has(api.id), 'old Rust service shutdown');
+            debug.addBreakpoints([breakpoints.get('api')!]);
+            const replacement = await verifyBreakpoint('api');
+            assert.notEqual(api.configuration.tanzaniteInstance, replacement.configuration.tanzaniteInstance);
+        }
+        const rust = await attachedRust();
+        const target = await waitFor(findRust, 'Rust resource registration');
+        await debug.stopDebugging(rust);
+        await waitFor(() => !sessions.has(rust.id), 'service detach');
+        await sleep(700);
+        assert.equal((await findRust())?.pid, target.pid);
+        assert(!Array.from(sessions.values()).some(s => s.configuration.resource === rustName));
+        await debug.stopDebugging(root);
+        await waitFor(() => sessions.size === 0, 'debugger shutdown');
         await waitFor(() => !registered(), 'Host unregistration');
-        console.log('VS Code launched the Host, hit a breakpoint, attached to web and shut down cleanly.');
+        console.log('Automatic child debugging, detach and Host shutdown verified.');
+        if (polyglot) {
+            debug.removeBreakpoints([...breakpoints.values()]);
+            assert(await debug.startDebugging(folder, { ...launch, name: 'Run Host' }, { noDebug: true }));
+            await waitFor(registered, 'Run Without Debugging registration');
+            const targets = await waitFor(async () => {
+                const list = await listTargets(folder.uri.fsPath);
+                return list.length === files.size ? list : undefined;
+            }, 'resources without debuggers');
+            assert(!targets.some(t => t.debug));
+            assert.equal(sessions.size, 1);
+            await debug.stopDebugging([...sessions.values()][0]);
+            await waitFor(() => !registered(), 'Run Without Debugging shutdown');
+            console.log('Verified Run Without Debugging.');
+        }
     } finally {
         for (const session of [...sessions.values()].reverse()) await debug.stopDebugging(session);
-        debug.removeBreakpoints([breakpoint]);
+        debug.removeBreakpoints([...breakpoints.values()]);
         tracker.dispose();
         terminated.dispose();
     }

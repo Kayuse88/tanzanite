@@ -17,7 +17,7 @@ Run `tanzanite add` once for each [integration](../crates/README.md#choose-an-in
 
 Add your resource declaration in `host/src/main.rs`. Use `--manifest-path` to disambiguate multiple Hosts. For local SDK development, pass `--sdk-path /path/to/tanzanite` to `new`, `init` and `add`.
 
-To set breakpoints in the Host or its web service, follow [Debug in Zed or VS Code](debugging.md). Use `tanzanite dap setup zed --resource web` or `tanzanite dap setup vscode --resource web` in the storefront directory.
+To set breakpoints in the Host and its web service, follow [Debug in Zed or VS Code](debugging.md). Start a Tanzanite launch in the storefront directory. The editor connects to the web service automatically.
 
 ## Connect to data services
 

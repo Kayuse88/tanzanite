@@ -20,6 +20,8 @@ struct DebugTarget {
     resource: Option<String>,
     pid: u32,
     language: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    debug: Option<crate::host::debug::DebugConnection>,
     // Display only. Editors attach by PID and never execute a server-supplied path.
     program: String,
 }
@@ -36,12 +38,14 @@ pub(super) async fn targets(State(api): State<Api>) -> Result<impl IntoResponse,
         resource: None,
         pid: std::process::id(),
         language: "rust",
+        debug: None,
         program: redactor.redact(&host.file_name().unwrap_or_default().to_string_lossy()),
     }];
 
     // The control snapshot excludes stale PIDs during stops and restarts. A
     // replica can be running while a sibling is still starting or has failed.
-    for view in api.snapshot().map_err(|(status, _)| status)? {
+    let views = api.snapshot().map_err(|(status, _)| status)?;
+    for (spec, view) in api.model.resources.iter().zip(views) {
         if !matches!(view.status.kind.as_str(), "process" | "task") {
             continue;
         }
@@ -52,13 +56,38 @@ pub(super) async fn targets(State(api): State<Api>) -> Result<impl IntoResponse,
             .copied()
             .unwrap_or("native");
         let program = redactor.redact(&view.command);
-        let single = view.status.pid.map(|pid| (resource.clone(), pid));
-        for (name, pid) in single.into_iter().chain(view.replica_pids) {
+        let mut instances = view.replica_pids;
+        if let Some(pid) = view.status.pid {
+            instances.insert(resource.clone(), pid);
+        }
+        // A Start/Restart action hides PIDs until readiness. An instrumented
+        // service can be waiting for its debugger before its first health
+        // check, so publish the new launch as soon as DCP reports its PID.
+        let pending = api.debug.enabled(language)
+            && matches!(view.status.state.as_str(), "Starting" | "Restarting")
+            && instances.is_empty();
+        if pending {
+            for instance in api
+                .observed
+                .instances(spec)
+                .map_err(|_| StatusCode::BAD_GATEWAY)?
+            {
+                if let Some(pid) = instance.pid {
+                    instances.insert(instance.name, pid);
+                }
+            }
+        }
+        for (name, pid) in instances {
+            let debug = api.debug.connection(&name, pid);
+            if pending && debug.is_none() {
+                continue;
+            }
             targets.push(DebugTarget {
                 kind: "process",
+                pid: debug.as_ref().map_or(pid, |info| info.pid),
+                debug,
                 name,
                 resource: Some(resource.clone()),
-                pid,
                 language,
                 program: program.clone(),
             });
@@ -118,6 +147,7 @@ mod tests {
             runtime: crate::Runtime::Rust,
             startup_complete: Default::default(),
             debug_languages: Default::default(),
+            debug: Default::default(),
             ca: None,
             telemetry: crate::host::telemetry::Collector::new(parameters.redactor.clone()),
             parameters,
@@ -184,6 +214,38 @@ mod tests {
         };
         assert_eq!(get().await["targets"].as_array().unwrap().len(), 1);
         update(0, "web-1", "Running", 222);
+
+        // A new replica can wait for the IDE before it serves a health
+        // endpoint. Its PID must be discoverable even during Restart.
+        let mut editor = api.clone();
+        editor.debug_languages = Arc::new([("web".into(), "python")].into());
+        editor.debug = Arc::new(crate::host::debug::DebugSession::configure(
+            api.run_id,
+            false,
+            |key| match key {
+                "TANZANITE_DEBUG_SESSION" => Some(api.run_id.to_string()),
+                "TANZANITE_DEBUG_LANGUAGES" => Some("python".into()),
+                _ => None,
+            },
+        ));
+        let mut args = vec!["-u".into(), "--".into(), "private.py".into()];
+        editor
+            .debug
+            .prepare("python", "web-1", "python".into(), &mut args, &mut vec![])
+            .unwrap();
+        let port = std::path::Path::new(&args[1]).with_file_name("port");
+        std::fs::write(&port, "45678").unwrap();
+        let response = targets(State(editor)).await.unwrap().into_response();
+        let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["targets"].as_array().unwrap().len(), 2);
+        let target = &body["targets"][1];
+        assert_eq!(target["name"], "web-1");
+        assert_eq!(target["pid"], 222);
+        assert_eq!(target["debug"]["adapter"], "debugpy");
+        assert_eq!(target["debug"]["port"], 45678);
+        assert!(!body.to_string().contains("private"));
+
         api.controls.finish("web");
         command.reply.send(Ok(())).unwrap();
         restart.await.unwrap();

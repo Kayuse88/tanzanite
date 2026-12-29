@@ -27,6 +27,14 @@ fn install_sources(directory: &Path) -> io::Result<()> {
         ("Cargo.toml", include_str!("../adapter/Cargo.toml")),
         ("Cargo.lock", include_str!("../adapter/Cargo.lock")),
         ("src/main.rs", include_str!("../adapter/src/main.rs")),
+        (
+            "src/backends.rs",
+            include_str!("../adapter/src/backends.rs"),
+        ),
+        (
+            "src/coordinator.rs",
+            include_str!("../adapter/src/coordinator.rs"),
+        ),
         ("src/project.rs", include_str!("../adapter/src/project.rs")),
         (
             "src/protocol.rs",
@@ -102,14 +110,20 @@ fn debug_adapter(
 ) -> zed::Result<zed::DebugAdapterBinary> {
     let config: Value = serde_json::from_str(&configuration).map_err(|err| err.to_string())?;
     let request = request_kind(&config)?;
-    // LLDB starts before the launch/attach packet arrives.
-    if let Some(path) = config.get("lldbPath") {
-        let path = path
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or("Invalid lldbPath")?;
-        envs.retain(|(key, _)| key != "TANZANITE_LLDB_DAP");
-        envs.push(("TANZANITE_LLDB_DAP".into(), path.into()));
+    // Child sessions inherit the same executable and environment.
+    for (setting, name) in [
+        ("lldbPath", "TANZANITE_LLDB_DAP"),
+        ("jsDebugPath", "TANZANITE_JS_DEBUG_DAP"),
+        ("debugpyPath", "TANZANITE_DEBUGPY_PATH"),
+    ] {
+        if let Some(path) = config.get(setting) {
+            let path = path
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| format!("Invalid {setting}"))?;
+            envs.retain(|(key, _)| key != name);
+            envs.push((name.into(), path.into()));
+        }
     }
     Ok(zed::DebugAdapterBinary {
         command: Some(command),
@@ -179,10 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn starts_the_native_adapter_directly_with_the_worktree_and_lldb_path() {
+    fn starts_the_native_adapter_with_the_worktree_and_debugger_paths() {
         let config = json!({
             "request": "attach", "resource": "web-1", "runId": "a-run",
-            "manifestPath": "host/Cargo.toml", "lldbPath": "/custom/lldb-dap"
+            "manifestPath": "host/Cargo.toml", "lldbPath": "/custom/lldb-dap",
+            "jsDebugPath": "/custom/dapDebugServer.js", "debugpyPath": "/custom/libs"
         })
         .to_string();
         let binary = debug_adapter(
@@ -198,7 +213,14 @@ mod tests {
         assert!(binary.connection.is_none());
         assert_eq!(
             binary.envs,
-            [("TANZANITE_LLDB_DAP".into(), "/custom/lldb-dap".into())]
+            [
+                ("TANZANITE_LLDB_DAP".into(), "/custom/lldb-dap".into()),
+                (
+                    "TANZANITE_JS_DEBUG_DAP".into(),
+                    "/custom/dapDebugServer.js".into()
+                ),
+                ("TANZANITE_DEBUGPY_PATH".into(), "/custom/libs".into()),
+            ]
         );
         assert!(matches!(binary.request_args.request, Request::Attach));
         assert_eq!(binary.request_args.configuration, config);

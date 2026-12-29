@@ -34,6 +34,7 @@ pub(crate) struct Api {
     pub runtime: crate::Runtime,
     pub startup_complete: Arc<AtomicBool>,
     pub debug_languages: Arc<BTreeMap<String, &'static str>>,
+    pub(super) debug: Arc<super::debug::DebugSession>,
     pub ca: Option<Arc<[u8]>>,
     pub(super) telemetry: super::telemetry::Collector,
     pub parameters: Arc<crate::host::parameters::Parameters>,

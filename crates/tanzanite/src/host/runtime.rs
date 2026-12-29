@@ -158,6 +158,7 @@ async fn run_session(
             runtime,
             startup_complete: Default::default(),
             debug_languages,
+            debug: Arc::new(crate::host::debug::DebugSession::for_run(run_id, background, &parameters)),
             telemetry: Collector::new(parameters.redactor.clone()),
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
             parameters: parameters.clone(),
@@ -519,6 +520,9 @@ async fn apply_action(
     }
     if action == Action::Stop {
         emit(spec, &api.observed, ResourceEvent::Stopping).await?;
+        for instance in spec.instances() {
+            api.debug.retire(&instance);
+        }
         stop_workload(spec, api).await?;
         api.inputs.close(&spec.name);
         api.observed.reset_health(&spec.name);
@@ -708,6 +712,7 @@ async fn launch_one(
                 stop_workload(spec, api).await?;
             }
             for instance in spec.instances() {
+                api.debug.retire(&instance);
                 client.delete_workload(kind(spec), &instance).await?;
             }
             // Drain the old status before waiting for this name to run again.
@@ -771,16 +776,27 @@ async fn launch_one(
             let program = resolve_program(program, &cwd)
                 .with_context(|| format!("executable for '{}' is unavailable", spec.name))?;
             remove_previous.await?;
-            let wrapped;
-            let (program, args) = if spec.interactive {
-                wrapped = api.inputs.wrap(&spec.name, program, args).await?;
-                (wrapped.0, &wrapped.1)
-            } else {
-                (program, args)
-            };
-            let jobs = instances.collect::<Vec<_>>();
-            future::try_join_all(jobs.iter().map(|(name, env)| {
-                client.create_executable(name, &program, args, &cwd, env, &ports)
+            let language = api
+                .debug_languages
+                .get(&spec.name)
+                .copied()
+                .unwrap_or("native");
+            future::try_join_all(instances.map(|(name, mut env)| {
+                let (program, cwd, ports) = (&program, &cwd, &ports);
+                async move {
+                    let mut args = args.clone();
+                    let program =
+                        api.debug
+                            .prepare(language, &name, program.clone(), &mut args, &mut env)?;
+                    let (program, args) = if spec.interactive {
+                        api.inputs.wrap(&spec.name, program, &args).await?
+                    } else {
+                        (program, args)
+                    };
+                    client
+                        .create_executable(&name, &program, &args, cwd, &env, ports)
+                        .await
+                }
             }))
             .await?;
         }

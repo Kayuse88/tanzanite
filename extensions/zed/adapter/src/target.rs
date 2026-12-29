@@ -9,9 +9,11 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::{project::Project, session};
+use crate::{backends, project::Project, session};
 
-pub const RESERVED: [&str; 3] = [
+pub const RESERVED: [&str; 5] = [
+    "TANZANITE_DEBUG_SESSION",
+    "TANZANITE_DEBUG_LANGUAGES",
     "TANZANITE_CLI_PARENT",
     "TANZANITE_PUBLISH_DIR",
     "TANZANITE_PUBLISH_MODE",
@@ -62,18 +64,23 @@ impl Profile {
     }
 }
 
-#[derive(Default)]
 pub enum Target {
-    #[default]
-    Pending,
     Attached,
-    Launched {
-        workspace: PathBuf,
-        id: String,
-    },
+    Launched { workspace: PathBuf, id: String },
 }
 
-pub async fn prepare(root: &Path, request: &mut Value) -> Result<Target> {
+pub async fn workspace(root: &Path, args: &Value) -> Result<PathBuf> {
+    let config = Profile::parse(args, true)?;
+    Ok(Project::discover(root, config.manifest_path.as_deref())
+        .await?
+        .workspace)
+}
+
+pub async fn prepare(
+    root: &Path,
+    request: &mut Value,
+    coordinator: Option<Uuid>,
+) -> Result<Target> {
     let launch = request["command"] == "launch";
     let config = Profile::parse(&request["arguments"], launch)?;
     let project = Project::discover(root, config.manifest_path.as_deref()).await?;
@@ -89,13 +96,28 @@ pub async fn prepare(root: &Path, request: &mut Value) -> Result<Target> {
     }
 
     let (program, cwd) = project.build(config.bin.as_deref()).await?;
-    let id = Uuid::new_v4().to_string();
+    let id = coordinator.unwrap_or_else(Uuid::new_v4).to_string();
     let mut env = json!(config.env);
     let vars = env.as_object_mut().unwrap();
     for key in RESERVED {
         vars.remove(key);
     }
     vars.entry("TANZANITE_DASHBOARD_OPEN").or_insert(json!("0"));
+    if coordinator.is_some() {
+        env["TANZANITE_DEBUG_SESSION"] = json!(id);
+        env["TANZANITE_DEBUG_LANGUAGES"] = if backends::js_debug().is_some() {
+            json!("rust,javascript,python")
+        } else {
+            json!("rust,python")
+        };
+        if env["TANZANITE_DEBUGPY_PATH"].is_null()
+            && std::env::var_os("TANZANITE_DEBUGPY_PATH").is_none()
+        {
+            if let Some(path) = backends::debugpy_path() {
+                env["TANZANITE_DEBUGPY_PATH"] = json!(path);
+            }
+        }
+    }
     env["TANZANITE_RUN_ID"] = json!(id);
     env["TANZANITE_RUNTIME_DIR"] = json!(session::runtime_dir()?);
     env["TANZANITE_WORKSPACE"] = json!(project.workspace);

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { Writable } from 'node:stream';
 import type { DebugProtocol as DAP } from '@vscode/debugprotocol';
 import { launch, reserved, type Configuration } from './cargo';
+import { uuid } from './debug';
 import { control, listTargets, runtimeDir, selectTarget, sessions } from './sessions';
 
 type Request = DAP.Request & { type: 'request' };
@@ -73,9 +74,16 @@ async function prepare(root: string, request: Request, signal: AbortSignal) {
     if (['program', 'pid', 'processId', 'attachCommands', 'launchCommands'].some(k => config[k] != null)) {
         throw new Error('Choose the Host or set resource. Tanzanite resolves the executable and PID.');
     }
-    if (request.command === 'launch') return launch(root, config, runtimeDir(), signal);
+    if (request.command === 'launch') {
+        const id = process.argv[3];
+        return launch(root, config, runtimeDir(), signal, id && uuid.test(id) ? id : undefined);
+    }
     const targets = await listTargets(root, config, signal);
-    return { pid: selectTarget(targets, config.resource).pid, stopOnEntry: config.stopOnEntry };
+    const target = selectTarget(targets, config.resource, config.tanzaniteInstance, config.expectedPid);
+    // Let DCP stop a managed service without pausing it on the signal.
+    const postRunCommands = config.tanzaniteInstance && process.platform !== 'win32'
+        ? ['process handle -p true -s false -n false SIGTERM SIGINT'] : undefined;
+    return { pid: target.pid, stopOnEntry: config.stopOnEntry, postRunCommands };
 }
 
 type LLDB = Awaited<ReturnType<typeof startLLDB>>;

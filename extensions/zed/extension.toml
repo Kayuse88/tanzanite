@@ -3,7 +3,7 @@ name = "Tanzanite"
 version = "0.1.0"
 schema_version = 1
 authors = ["Kayuse88"]
-description = "Launch a Tanzanite Host and attach LLDB to running native services."
+description = "Debug a Tanzanite Host and its Rust, Node.js and Python services."
 repository = "https://github.com/Kayuse88/tanzanite"
 
 [debug_adapters.Tanzanite]

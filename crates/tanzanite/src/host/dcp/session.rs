@@ -40,6 +40,9 @@ fn dcp_command(path: &Path, parameters: &Parameters) -> Command {
     command
         .env("TANZANITE_DCP_PATH", path)
         .env_remove("TANZANITE_CLI_PARENT")
+        .env_remove("TANZANITE_DEBUG_SESSION")
+        .env_remove("TANZANITE_DEBUG_LANGUAGES")
+        .env_remove("TANZANITE_DEBUGPY_PATH")
         .env_remove("TANZANITE_BUNDLED_CLI")
         .kill_on_drop(true);
     command

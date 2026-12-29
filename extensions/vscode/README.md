@@ -1,8 +1,14 @@
 # Tanzanite for VS Code
 
-Debug a Rust Host or attach to a running local Host, native service or replica. The extension and its debug adapter are written in TypeScript. VS Code runs the compiled adapter with its bundled Node runtime. No Tanzanite CLI or additional debugger extension is required.
+Press **F5** to debug a Tanzanite Host and its local Rust, Node.js and Python resources together. The extension starts one Host, discovers its debuggers and opens a child session for each service replica. No `.debug()` calls or Tanzanite CLI installation are needed.
 
-Install Cargo and LLVM's `lldb-dap` on the machine running the workspace. On macOS, the adapter also tries `xcrun lldb-dap`. For attach, build the Host with a Tanzanite SDK that exposes `/v1/debug/targets`.
+Use a Tanzanite SDK with automatic debug targets on the workspace machine. The extension and its adapter are written in TypeScript and run on VS Code's bundled Node runtime.
+
+| Target | Requirements and behavior |
+| --- | --- |
+| Host and Rust services | Install Cargo and LLVM's `lldb-dap`. On macOS the extension also tries `xcrun lldb-dap`. LLDB launches the Host and attaches to running Rust services, so early startup code in a service can run before attach. |
+| Node.js services | Install Node.js and enable VS Code's built-in JavaScript debugger. The Host opens a loopback inspector and waits for the debugger before application code runs. Bun uses a different inspector protocol. |
+| Python services | Install the **Python Debugger** extension (`ms-python.debugpy`) or install `debugpy` in the resource's Python environment. The Host prefers the project's package and can use the extension's bundled copy. Without the extension, VS Code connects directly to the resource's debugpy server. |
 
 ## Install from this checkout
 
@@ -18,24 +24,37 @@ In VS Code choose **Extensions: Install from VSIX…** and select the generated 
 
 ## Start a session
 
-Open the Host workspace, set a breakpoint in the Host and choose **Tanzanite** in **Run and Debug**. Once the Host is running, use **Tanzanite: Attach to Running Target** to choose a service or replica.
+Open the Host workspace, set breakpoints in the Host and services and choose **Tanzanite** in **Run and Debug**. A single launch configuration enables automatic debugging with either DCP runtime. Services registered with the typed integrations, such as `add_rust_app`, `add_node_app` and `add_python_app`, appear in **Call Stack** as they start. Containers and arbitrary shell commands are excluded.
 
-For the repository's Hello HTTP sample, merge [the example configurations](https://github.com/Kayuse88/tanzanite/blob/main/extensions/vscode/examples/launch.json) into `.vscode/launch.json`. For a project with a single Host, start with these configurations.
+For the repository's Hello HTTP sample, merge [the example configurations](https://github.com/Kayuse88/tanzanite/blob/main/extensions/vscode/examples/launch.json) into `.vscode/launch.json`. For a project with a single Host, start with this configuration.
 
 ```json
 {
   "version": "0.2.0",
   "configurations": [
-    { "type": "tanzanite", "name": "Launch Host", "request": "launch", "runtime": "rust" },
-    { "type": "tanzanite", "name": "Attach to web", "request": "attach", "resource": "web" }
+    { "type": "tanzanite", "name": "Launch Host", "request": "launch", "runtime": "rust" }
   ]
 }
 ```
 
-Set `manifestPath` to the Host's Cargo.toml relative to the workspace folder if the project has multiple Hosts. Use `bin` to select a binary and `runtime` to choose `rust` or `microsoft`. Set `lldbPath` to override the LLVM executable. Launch also accepts `args`, `env` and `stopOnEntry`. For attach, omit `resource` to select the Host. Specify `runId` if multiple runs are active.
+Set `manifestPath` to the Host's Cargo.toml relative to the workspace folder if the project has multiple Hosts. Use `bin` to select a binary and `runtime` to choose `rust` or `microsoft`. Set `lldbPath` to override the LLVM executable. Launch also accepts `args`, `env` and `stopOnEntry`.
 
-Disconnecting an attached session leaves the process running. Stopping a launched Host requests normal shutdown of its services. Use language-specific debuggers for JavaScript and Python source.
+Disconnecting a service leaves it running. A resource restart creates a fresh debug session for the replacement process. Stopping the application ends its child sessions and asks the Host to shut down its services. **Run Without Debugging** skips automatic attachment.
+
+For a Host that is already running, use **Tanzanite: Attach to Running Target** to select a native process. An explicit `"request": "attach"` configuration can select a service or replica by its exact `resource` name. Omit `resource` to select the Host and specify `runId` if multiple runs are active.
 
 ## Development
 
 Run `npm test` to compile the extension and run its adapter tests. The TypeScript build emits `dist/extension.js` and `dist/adapter.js`. The [debugging guide](https://github.com/Kayuse88/tanzanite/blob/main/docs/debugging.md) explains how to test the adapter with LLDB and run the VS Code extension host test.
+
+To check breakpoints, resource restarts, manual detach, shutdown and **Run Without Debugging** in a clean profile, run the following from the repository root with Python 3.11+ and `debugpy` installed. Repeat with `TEST_RUNTIME=microsoft` to exercise Microsoft DCP.
+
+```sh
+profile=$(mktemp -d)
+fixture=$(mktemp -d "$profile/tz-polyglot-XXXXXXXX")
+PYTHONPATH=scripts python3 -c 'import sys, pathlib, check_polyglot_dap as test; test.fixture(pathlib.Path(sys.argv[1]).resolve())' "$fixture"
+TANZANITE_RUNTIME_DIR="$profile/run" TEST_RUNTIME=rust TEST_PYTHON="$(command -v python3)" \
+  code --user-data-dir="$profile/user" --extensions-dir="$profile/extensions" \
+  --disable-workspace-trust --extensionDevelopmentPath="$PWD/extensions/vscode" \
+  --extensionTestsPath="$PWD/extensions/vscode/dist/test/extension.test.js" "$fixture"
+```
