@@ -702,7 +702,7 @@ Windows cross-compilation also supports the corresponding `*-pc-windows-gnullvm`
 
 | Trigger | Workflow | What runs |
 | --- | --- | --- |
-| Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, individual feature checks, Clippy, workspace tests with all features and Python packaging tests. The dashboard runs its checks, tests and build in parallel. |
+| Pull request or push to `main` | [CI](.github/workflows/ci.yml) | Rust formatting, individual feature checks, Clippy, workspace tests with all features, packaging tests and release notes tests. The dashboard runs its checks, tests and build in parallel. |
 | **Actions → Package and release Tanzanite → Run workflow** | [Package and release](.github/workflows/package.yml) | Release notes preview, workspace and packaging tests, a crates.io dry run, and a Host smoke test for each of the seven CLI archives. Nothing is published. |
 | Push a stable version tag such as `v0.6.0` | [Package and release](.github/workflows/package.yml) | The same package checks, followed by publication to crates.io and GitHub Releases. |
 
@@ -725,11 +725,22 @@ Configure both packages on the settings pages for [tanzanite](https://crates.io/
 
 ### Write and preview release notes
 
-Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for direct commits and PR titles. Write a user-facing summary such as `feat(cli): show resource ports` or `fix(dashboard): keep the selected resource after a refresh`. Run the packaging workflow manually to preview the result in the **Generate release notes** job summary.
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for direct commits and PR titles. Write a short description for users, such as `feat(cli): show resource ports` or `fix(dashboard): keep the selected resource after a refresh`. The [release notes generator](scripts/release_notes.cjs) turns these into plain bullet points grouped by scope.
 
-- The [release workflow](.github/workflows/package.yml) groups `feat`, `fix`, `perf`, `docs` and `revert` by scope. Unscoped entries appear under **General**. Use `!` or a `BREAKING CHANGE:` footer for **Breaking changes**. A `refactor` appears only when breaking. Other types and plain subjects are omitted.
+To open with a short overview, add a one-line `Release-summary:` footer to the `chore(release)` commit. Otherwise the notes open with a count of the published entries by type.
+
+```text
+chore(release): bump workspace to 0.6.0
+
+Release-summary: Debug Rust, Node.js and Python services in VS Code or Zed and query telemetry from the CLI.
+```
+
+- The [release workflow](.github/workflows/package.yml) includes `feat`, `fix`, `perf`, `docs` and `revert`. Unscoped entries appear under **General**. A `refactor` appears only when breaking. Other types and plain subjects are omitted.
+- Mark **Breaking changes** with `!` or a `BREAKING CHANGE:` footer. They appear first. The footer text follows the title, so use it to explain how to upgrade, for example `BREAKING CHANGE: Replace wait_for with wait.` Indent continuation lines.
 - The workflow reads first-parent history since the preceding stable `vMAJOR.MINOR.PATCH` tag, or the full first-parent history for the first release. For a regular merge, keep the conventional PR title in the default merge message. For a squash merge, use it as the commit subject. For a rebase, use conventional commit subjects. Only the first qualifying entry per PR in the rendered order appears.
-- The inline `actions/github-script` step reads Git history directly and looks up merged PRs for qualifying commits. Each entry links to the PR and its author, or to the original commit for direct pushes. No per-release files or extra secrets are required.
+- Each entry links to the merged PR and its author, or to the original commit for direct pushes. No per-release files or extra secrets are required.
+
+Run the packaging workflow manually to preview the result in the **Generate release notes** job summary.
 
 ### Release a version
 

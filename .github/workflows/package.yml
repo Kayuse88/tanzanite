@@ -66,7 +66,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Group changes by scope and link contributors
+      - name: Summarize changes and link contributors
         id: generate
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
@@ -86,57 +86,14 @@ jobs:
             const range = previous ? `refs/tags/${previous}..${sha}` : sha
             const log = await git('log', '--first-parent', '--reverse', '--no-show-signature',
               '-z', '--format=%H%x00%B', range, '--')
-            const fields = log.split('\0')
-
-            const icons = { feat: '✨', fix: '🐛', perf: '⚡', docs: '📚', revert: '↩️' }
-            const header = /^(feat|fix|perf|docs|revert|refactor)(?:\(([^()\s][^()\r\n]*)\))?(!)?: +(\S.*)$/
-            const groups = new Map()
-            for (let i = 0; i + 1 < fields.length; i += 2) {
-              // A regular GitHub merge puts the PR title after a blank line.
-              const message = fields[i + 1].replace(/\r\n/g, '\n').replace(/^Merge pull request #\d+ from [^\n]+\n\n/, '')
-              const subject = message.split('\n', 1)[0].replace(/ \(#\d+\)$/, '')
-              const match = header.exec(subject)
-              if (!match) continue
-              const [, type, scope = 'general', bang, summary] = match
-              const breaking = bang || /^BREAKING[ -]CHANGE: +\S/m.test(message)
-              if (type === 'refactor' && !breaking) continue
-
-              const group = breaking ? '' : scope
-              const prefix = breaking && scope !== 'general' ? `**${scope}** · ` : ''
-              const text = `${breaking ? '⚠️' : icons[type]} ${prefix}${summary.trimEnd()}`
-              if (!groups.has(group)) groups.set(group, [])
-              groups.get(group).push({ id: fields[i], text })
+            const releaseNotes = require('./scripts/release_notes.cjs')
+            const target = ref.startsWith('refs/tags/') ? ref.slice('refs/tags/'.length) : sha
+            const findPull = async id => {
+              const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
+                { ...repo, commit_sha: id, per_page: 100 })
+              return pulls.filter(p => p.merged_at).sort((a, b) => a.number - b.number)[0]
             }
-
-            // Sort before deduplication so breaking changes win for multi-commit PRs.
-            const seen = new Set()
-            const sections = []
-            for (const scope of [...groups.keys()].sort()) {
-              const lines = []
-              for (const { id, text } of groups.get(scope)) {
-                const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
-                  { ...repo, commit_sha: id, per_page: 100 })
-                const [pr] = pulls.filter(p => p.merged_at).sort((a, b) => a.number - b.number)
-                let link = `[${id.slice(0, 7)}](${url}/commit/${id})`
-                if (pr) {
-                  if (seen.has(pr.number)) continue
-                  seen.add(pr.number)
-                  link = `[#${pr.number}](${pr.html_url})`
-                  if (pr.user) link += ` by [@${pr.user.login}](${pr.user.html_url})`
-                }
-                lines.push(`- ${text} (${link})`)
-              }
-              if (!lines.length) continue
-              const title = !scope ? 'Breaking changes' : scope === 'cli' ? 'CLI' : scope[0].toUpperCase() + scope.slice(1)
-              sections.push(`### ${title}\n\n${lines.join('\n')}`)
-            }
-
-            if (!sections.length) sections.push('No changes were marked for release notes.')
-            if (previous) {
-              const target = ref.startsWith('refs/tags/') ? ref.slice('refs/tags/'.length) : sha
-              sections.push(`[Full changelog](${url}/compare/${previous}...${target})`)
-            }
-            const body = sections.join('\n\n')
+            const body = await releaseNotes({ log, url, previous, target, findPull })
             await core.summary.addRaw(body).write()
             return body
 

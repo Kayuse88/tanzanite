@@ -30,6 +30,7 @@ jobs:
           rustup default "$RUST_VERSION"
       - run: cargo fmt --all -- --check
       - run: python3 -m unittest discover -s scripts
+      - run: node --test scripts/release_notes.test.cjs
       - name: Check the model, standalone CLI and individual features
         run: |
           cargo check --locked -p tanzanite --no-default-features
