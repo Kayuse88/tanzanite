@@ -25,14 +25,17 @@
     CircleStop,
     Radio,
     ArrowRight,
+    History,
+    LockKeyhole,
     X,
     Download,
     Monitor
   } from '@lucide/svelte';
-  import type { Resource, ResourceAction, Session, Telemetry } from '$lib/types';
+  import type { Resource, ResourceAction, RunInfo, Session, Telemetry } from '$lib/types';
   import {
     sections,
     ranges,
+    recordedWindow,
     groupTraces,
     transitioning,
     workspace,
@@ -42,7 +45,8 @@
     type Navigate
   } from '$lib/model';
   import { exampleSession, demoAction, demoTelemetry } from '$lib/demo';
-  import { api, connect, controlResource } from '$lib/api';
+  import { api, connect, controlResource, loadView } from '$lib/api';
+  import RunHistory from '$lib/RunHistory.svelte';
   import mark from '$lib/mark.svg?inline';
   import Overview from '$lib/Overview.svelte';
   import ResourceIcon from '$lib/ResourceIcon.svelte';
@@ -65,6 +69,8 @@
   let mode = $state('all');
   const pending = new SvelteMap<string, ResourceAction>();
   const actionErrors = new SvelteMap<string, string>();
+  let live = $state.raw<Session>();
+  let recording = $state.raw<RunInfo>();
   let snapshot = $state.raw<Session>();
   let session = $derived(
     snapshot && pending.size
@@ -73,6 +79,7 @@
   );
   let source = $state.raw<Telemetry>(empty);
   let loading = $state.raw<Promise<void>>();
+  let request: AbortController | undefined;
   let busy = $derived(!!loading);
   let consoleReload = $state(0);
   let failure = $state('');
@@ -80,10 +87,12 @@
   let mobile = $state(false);
   let collapsed = $state(false);
   let minutes = $state(15);
+  let archivedMinutes = $state(0);
+  let duration = $derived(recording ? archivedMinutes : minutes);
   let refresh = $state(5);
   let now = $state(0);
   let origin = $state('');
-  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions'>('');
+  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions' | 'history'>('');
   let detail = $state('');
   let completedCommand = $state('');
   let query = $state('');
@@ -93,11 +102,14 @@
   let stopped = $state(false);
   let resources = $derived(session?.resources || []);
   let resource = $derived(resources.find((r) => r.name === detail));
-  let end = $derived(demo ? Math.floor(now / 15000) * 15000 : now);
-  let start = $derived(end - minutes * 60_000);
-  // Each listener only receives telemetry for this run. Include services whose
-  // explicit OTEL_SERVICE_NAME differs from the Host resource name.
-  let data = $derived(demo ? demoTelemetry(end, minutes) : selectTelemetry(source, undefined, now, minutes));
+  let recorded = $derived(recording && recordedWindow(recording, source));
+  let end = $derived(recorded?.end ?? (demo ? Math.floor(now / 15000) * 15000 : now));
+  let start = $derived(recorded && !duration ? recorded.start : end - duration * 60_000);
+  // The server isolates runs. Include services whose explicit OTEL_SERVICE_NAME
+  // differs from the Host resource name.
+  let data = $derived(
+    demo ? demoTelemetry(end, minutes) : duration ? selectTelemetry(source, undefined, end, duration) : source
+  );
   let traces = $derived(groupTraces(data.spans));
   let match = $derived(query.trim().toLowerCase());
 
@@ -140,9 +152,29 @@
     }
   }
   function load() {
-    return (loading ??= refreshSession().finally(() => (loading = undefined)));
+    if (loading) return loading;
+    const controller = new AbortController();
+    request = controller;
+    loading = refreshSession(controller.signal).finally(() => {
+      if (request === controller) loading = undefined;
+    });
+    return loading;
   }
-  async function refreshSession() {
+  function selectRun(run?: RunInfo) {
+    if (pending.size || stopping || stopped) return;
+    if (run?.id === recording?.id && !failure) return close();
+    request?.abort();
+    loading = undefined;
+    recording = run;
+    snapshot = undefined;
+    source = empty;
+    failure = '';
+    archivedMinutes = 0;
+    actionErrors.clear();
+    showPage(page);
+    load();
+  }
+  async function refreshSession(signal: AbortSignal) {
     if (stopped) return;
     if (demo) {
       now = Date.now();
@@ -150,26 +182,26 @@
       return;
     }
     try {
-      const [list, signals] = await Promise.all([
-        api('/api/sessions'),
-        api(`/api/telemetry?since=${Date.now() - 3600000}`)
-      ]);
-      if (!list.ok || !signals.ok) throw new Error();
-      const [active]: Session[] = await list.json();
-      const payload: Telemetry = await signals.json();
-      if (!active || (session && session.id !== active.id)) throw new Error();
-      if (stopped) return;
-      snapshot = active;
-      source = payload;
+      const view = await loadView(recording, signal);
+      if (signal.aborted || stopped) return;
+      if (!recording) {
+        if (live && live.id !== view.session.id) throw new Error();
+        live = view.session;
+      }
+      snapshot = view.session;
+      source = view.telemetry;
       now = Date.now();
       failure = '';
     } catch {
-      if (!stopped) {
-        failure = 'Host unavailable. Reopen the full dashboard URL printed in your terminal.';
+      if (!signal.aborted && !stopped) {
+        failure = recording
+          ? 'This run could not be opened. It may have expired. Choose another run or return to live.'
+          : 'Host unavailable. Reopen the full dashboard URL printed in your terminal.';
       }
     }
   }
   async function execute(resource: Resource, action: ResourceAction) {
+    if (recording) return;
     const { name } = resource;
     const valid = typeof action === 'string'
       ? resource.actions.includes(action)
@@ -216,7 +248,7 @@
   }
 
   async function stop() {
-    if (!session || demo || stopping) return;
+    if (!session || demo || stopping || recording) return;
     stopping = true;
     try {
       const response = await api(`/api/sessions/${session.id}/stop`, { method: 'POST' });
@@ -253,9 +285,12 @@
     }
     load();
     const timer = setInterval(() => {
-      if (!document.hidden && !paused && !failure && !stopped && Date.now() - now >= refresh * 1000) load();
+      if (!recording && !document.hidden && !paused && !failure && !stopped && Date.now() - now >= refresh * 1000) load();
     }, 1000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      request?.abort();
+    };
   });
 </script>
 
@@ -325,30 +360,49 @@
       </div>
       <span class="crumb">/</span><span class="crumb-label">{page}</span>
       <div class="actions push">
-        <button
-          class="live"
-          class:paused={paused || !!failure || stopped}
-          title={stopped
-            ? 'Session stopped'
-            : failure
-              ? 'Retry connection'
-              : paused
-                ? 'Resume updates'
-                : 'Pause updates'}
-          disabled={stopped}
-          onclick={() => (failure ? load() : togglePause())}
-        >
-          <i></i>{stopped ? 'Stopped' : failure ? 'Offline' : paused ? 'Paused' : 'Live'}
-          {#if failure}<RefreshCw size={13} />{:else if !stopped}
-            {#if paused}<Play size={13} />{:else}<Pause size={13} />{/if}
-          {/if}
-        </button>
+        {#if live && !stopped}
+          <button
+            class="btn history"
+            class:active={!!recording}
+            title="Run history"
+            aria-label="Run history"
+            aria-haspopup="dialog"
+            disabled={stopping || pending.size > 0}
+            onclick={() => (modal = 'history')}
+          >
+            <History size={15} />
+            <span>{recording ? recording.id.slice(0, 8) : 'Run history'}</span>
+            <ChevronDown size={13} />
+          </button>
+        {/if}
+        {#if recording}
+          <button class="live" onclick={() => selectRun()}><i></i>Back to live</button>
+        {:else}
+          <button
+            class="live"
+            class:paused={paused || !!failure || stopped}
+            title={stopped
+              ? 'Session stopped'
+              : failure
+                ? 'Retry connection'
+                : paused
+                  ? 'Resume updates'
+                  : 'Pause updates'}
+            disabled={stopped}
+            onclick={() => (failure ? load() : togglePause())}
+          >
+            <i></i>{stopped ? 'Stopped' : failure ? 'Offline' : paused ? 'Paused' : 'Live'}
+            {#if failure}<RefreshCw size={13} />{:else if !stopped}
+              {#if paused}<Play size={13} />{:else}<Pause size={13} />{/if}
+            {/if}
+          </button>
+        {/if}
         {#if session}
           <span class="divider"></span>
           <button
             class="icon"
-            aria-label="Session actions"
-            title="Session actions"
+            aria-label={recording ? 'Run details' : 'Session actions'}
+            title={recording ? 'Run details' : 'Session actions'}
             aria-haspopup="dialog"
             onclick={() => (modal = 'actions')}><Ellipsis size={19} /></button
           >
@@ -358,6 +412,12 @@
 
     <main>
       <div class="body">
+        {#if recording}
+          <div class="recorded" role="status">
+            <LockKeyhole size={14} />Read-only
+            <span>{recording.state} · {new Date(recording.startedAt).toLocaleString()}</span>
+          </div>
+        {/if}
         {#if stopped}
           <div class="empty">
             <Monitor size={24} />
@@ -371,7 +431,7 @@
             <button class="btn" onclick={load} disabled={busy}>Retry</button>
           </div>
         {:else if !session}
-          <div class="empty">Connecting to Tanzanite…</div>
+          <div class="empty">{recording ? 'Opening snapshot…' : 'Connecting to Tanzanite…'}</div>
         {:else}
           {#each actionErrors as [name, message]}
             {#if detail !== name}{@render actionError(name, message)}{/if}
@@ -382,22 +442,32 @@
               <div class="actions">
                 {#if page !== 'Console logs'}
                   <label class="range btn"
-                    ><Clock3 size={15} />{ranges.get(minutes)}<ChevronDown size={14} />
-                    <select aria-label="Time range" bind:value={minutes}>
+                    ><Clock3 size={15} />{ranges.get(duration) ?? 'Entire run'}<ChevronDown size={14} />
+                    <select
+                      aria-label="Time range"
+                      value={duration}
+                      onchange={(event) => {
+                        if (recording) archivedMinutes = Number(event.currentTarget.value);
+                        else minutes = Number(event.currentTarget.value);
+                      }}
+                    >
+                      {#if recording}<option value={0}>Entire run</option>{/if}
                       {#each ranges as [value, label]}<option {value}>{label}</option>{/each}
                     </select>
                   </label>
                 {/if}
-                <button
-                  class="btn"
-                  aria-label="Refresh"
-                  title="Refresh"
-                  disabled={busy}
-                  onclick={() => {
-                    consoleReload++;
-                    load();
-                  }}><RefreshCw size={14} class={busy ? 'spin' : ''} /></button
-                >
+                {#if !recording}
+                  <button
+                    class="btn"
+                    aria-label="Refresh"
+                    title="Refresh"
+                    disabled={busy}
+                    onclick={() => {
+                      consoleReload++;
+                      load();
+                    }}><RefreshCw size={14} class={busy ? 'spin' : ''} /></button
+                  >
+                {/if}
               </div>
             </div>
           {/if}
@@ -405,6 +475,7 @@
             {#if page === 'Overview'}
               <Overview
                 {session}
+                archived={!!recording}
                 {data}
                 {traces}
                 {start}
@@ -415,7 +486,16 @@
                 }}
               />
             {/if}
-            <Resources {resources} {inspect} {execute} {data} {start} {end} {demo} overview={page === 'Overview'} />
+            <Resources
+              {resources}
+              {inspect}
+              execute={recording ? undefined : execute}
+              {data}
+              {start}
+              {end}
+              {demo}
+              overview={page === 'Overview'}
+            />
             {#if page === 'Overview'}
               <section class="recent">
                 <div class="section-line">
@@ -433,12 +513,12 @@
                   {navigate}
                   {start}
                   {end}
-                  configure={() => (modal = 'settings')}
+                  configure={recording ? undefined : () => (modal = 'settings')}
                 />
               </section>
             {/if}
           {:else if page === 'Console logs'}
-            <Console {session} {data} bind:service {paused} {consoleReload} />
+            <Console {session} {data} bind:service {paused} {consoleReload} archived={!!recording} />
           {:else}
             {#key page}
               <Signals
@@ -452,7 +532,7 @@
                 bind:service
                 bind:trace
                 bind:mode
-                configure={() => (modal = 'settings')}
+                configure={recording ? undefined : () => (modal = 'settings')}
               />
             {/key}
           {/if}
@@ -467,7 +547,7 @@
     {resources}
     {resource}
     {inspect}
-    {execute}
+    execute={recording ? undefined : execute}
     {demo}
     {close}
     {navigate}
@@ -481,8 +561,10 @@
     {/if}
     {#if actionErrors.has(detail)}{@render actionError(detail, actionErrors.get(detail)!)}{/if}
   </ResourceDetails>
+{:else if modal === 'history' && live}
+  <RunHistory {live} selected={recording} select={selectRun} {close} />
 {:else if modal === 'actions'}
-  <Modal title="Session actions" {close}>
+  <Modal title={recording ? 'Run details' : 'Session actions'} {close}>
     {#if session}
       <dl>
         <dt>Workspace</dt>
@@ -491,24 +573,31 @@
         <dd><code>{session.id}</code></dd>
         <dt>Started</dt>
         <dd>{new Date(session.startedAt).toLocaleString()}</dd>
-        <dt>Host PID</dt>
-        <dd>{session.pid}</dd>
+        {#if recording}
+          <dt>Ended</dt>
+          <dd>{recording.endedAt ? new Date(recording.endedAt).toLocaleString() : 'Unknown'}</dd>
+          <dt>Runtime</dt>
+          <dd>{recording.runtime}</dd>
+        {:else}
+          <dt>Host PID</dt>
+          <dd>{session.pid}</dd>
+        {/if}
       </dl>
       {#if demo}<p>This demo uses simulated resources and telemetry. Endpoints copy sample addresses.</p>{/if}
     {/if}
-    <button class="menu-line" onclick={() => (modal = 'settings')}
+    {#if !recording}<button class="menu-line" onclick={() => (modal = 'settings')}
       ><Radio size={16} />Connect OpenTelemetry</button
-    >
+    >{/if}
     <button
       class="menu-line"
       onclick={() => download(JSON.stringify({ session, data }, null, 2), 'tanzanite-snapshot.json')}
       ><Download size={16} />Export current snapshot</button
     >
-    {#if !demo && session}<button class="menu-line danger" onclick={() => (modal = 'stop')}
+    {#if !demo && !recording && session}<button class="menu-line danger" onclick={() => (modal = 'stop')}
         ><CircleStop size={16} />Stop Host session</button
       >{/if}
   </Modal>
-{:else if modal === 'stop' && session && !demo}
+{:else if modal === 'stop' && session && !demo && !recording}
   <Modal title="Stop Host session?" {close}>
     <p>
       This ends the session for <strong>{workspace(session)}</strong> ({session.id.slice(0, 8)}).
@@ -550,6 +639,8 @@
         This preview uses simulated data. Run <code>tanzanite run --open</code> in your workspace to view
         a live Host.
       </p>
+    {:else if recording}
+      <p>You're viewing a saved run. Return to the live session to configure telemetry.</p>
     {:else if session && !failure}
       <p>
         The Host supplies defaults for local processes and preserves your existing configuration.
@@ -558,7 +649,7 @@
       <pre class="config">OTEL_SERVICE_NAME={resources.find((r) => r.kind === 'process')?.name || 'api-service'}
 OTEL_EXPORTER_OTLP_ENDPOINT={origin}
 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf</pre>
-      <p>Each session keeps the latest 2,000 records per signal in memory until the Host stops.</p>
+      <p>Each run stores up to 2,000 records per signal. Open Run history to review previous runs.</p>
     {:else}
       <p>Open a running Host’s dashboard using the URL printed in your terminal.</p>
     {/if}

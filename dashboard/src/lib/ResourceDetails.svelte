@@ -28,7 +28,7 @@
     pin: () => void;
     resources: Resource[];
     inspect: (r: Resource) => void;
-    execute: (resource: Resource, action: ResourceAction) => void;
+    execute?: (resource: Resource, action: ResourceAction) => void;
     children: Snippet;
   } = $props();
   const links = [
@@ -42,11 +42,11 @@
 <Modal title="Resource details" drawer {close}>
   <div class="section-line">
     <h2><ResourceIcon {resource} size={22} />{resource.name}</h2>
-    <button class="icon" aria-label={pinned ? 'Unpin' : 'Pin'} title={pinned ? 'Unpin' : 'Pin'} onclick={pin}
+    {#if execute}<button class="icon" aria-label={pinned ? 'Unpin' : 'Pin'} title={pinned ? 'Unpin' : 'Pin'} onclick={pin}
       ><Star size={18} fill={pinned ? 'var(--accent)' : 'none'} /></button
-    >
+    >{/if}
   </div>
-  <ResourceActions {resource} {execute} />
+  {#if execute}<ResourceActions {resource} {execute} />{/if}
   {@render children()}
   <dl>
     {#if resource.replicas}
@@ -78,7 +78,7 @@
       <dd>{resource.message}</dd>{/if}
     {#each Object.entries(resource.endpoints) as [name, address]}
       <dt>{name.toUpperCase()}</dt>
-      <dd><Endpoint {name} {address} schemes={resource.endpoint_schemes} {demo} full /></dd>
+      <dd><Endpoint {name} {address} schemes={resource.endpoint_schemes} copyOnly={demo || !execute} full /></dd>
     {/each}
   </dl>
   {#each ['Depends on', 'Used by'] as heading, i}

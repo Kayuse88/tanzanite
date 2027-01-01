@@ -1,4 +1,5 @@
 //! Per-run dashboard. The CLI control socket and its bearer token stay private.
+mod history;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -9,7 +10,6 @@ use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{AppModel, ResourceLifecycle, SessionDescriptor};
 use anyhow::{bail, Context, Result};
@@ -56,7 +56,12 @@ impl Dashboard {
         &self.origin
     }
 
-    pub(super) async fn serve(self, api: Api, descriptor: &SessionDescriptor) -> Result<()> {
+    pub(super) async fn serve(
+        self,
+        api: Api,
+        descriptor: &SessionDescriptor,
+        recording: &crate::history::Writer,
+    ) -> Result<()> {
         let stop = api.stop.clone();
         let telemetry = api.telemetry.dashboard();
         let session = Session {
@@ -64,7 +69,7 @@ impl Dashboard {
             id: descriptor.run_id.clone(),
             workspace: descriptor.workspace.clone(),
             pid: descriptor.pid,
-            started_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
+            started_at: recording.started_at,
         };
         let token = Uuid::new_v4().to_string();
         // A URL fragment isn't sent in the HTTP request. Only the browser gets this
@@ -87,6 +92,7 @@ impl Dashboard {
             )
             .route("/api/sessions/{id}/stop", post(shutdown))
             .with_state(Arc::new(session))
+            .merge(history::routes(recording))
             .merge(telemetry)
             .merge(ui::router())
             .layer(middleware::from_fn_with_state(

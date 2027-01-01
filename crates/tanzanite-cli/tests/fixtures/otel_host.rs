@@ -12,6 +12,14 @@ use serde_json::json;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::args().nth(1).as_deref() != Some("export") {
         let host = tanzanite::Host::new();
+        // Give the dashboard history test a distinct live model with no exports.
+        if env::var_os("TEST_OTEL_VIEWER").is_some() {
+            host.add_process("viewer", "rustc")
+                .arg("--version")
+                .explicit_start();
+            host.run().await?;
+            return Ok(());
+        }
         let secret = host.add_secret("test-secret").from_env("TEST_SECRET");
         host.add_process("api", env::current_exe()?)
             .arg("export")

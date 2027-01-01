@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowDownToLine, Download, Search, WrapText, RefreshCw } from '@lucide/svelte';
   import { download, formatTime } from './model';
-  import { api } from './api';
+  import { api, consolePath } from './api';
   import type { Session, Telemetry } from './types';
   import { tick } from 'svelte';
 
@@ -10,12 +10,14 @@
     data,
     service = $bindable(''),
     paused,
+    archived,
     consoleReload
   }: {
     session?: Session;
     data: Telemetry;
     service: string;
     paused: boolean;
+    archived: boolean;
     consoleReload: number;
   } = $props();
   let id = $derived(session?.id);
@@ -30,7 +32,7 @@
 
   async function sendLine(event: SubmitEvent) {
     event.preventDefault();
-    if (!id || !resource?.interactive || sending || resource.state !== 'Running') return;
+    if (archived || !id || !resource?.interactive || sending || resource.state !== 'Running') return;
     if (new TextEncoder().encode(input).length > 511) {
       inputError = 'Input must fit in 511 UTF-8 bytes.';
       return;
@@ -101,7 +103,7 @@
         output = (output + result.value).slice(-1024 * 1024);
       }
     } catch {
-      if (!signal.aborted) failure = 'Console disconnected.';
+      if (!signal.aborted) failure = archived ? 'Saved console output unavailable.' : 'Console disconnected.';
     }
   }
   $effect(() => {
@@ -113,13 +115,12 @@
     failure = '';
     if (id && id !== 'demo' && selected) {
       output = '';
-      const params = new URLSearchParams({ name: target, source, follow: String(!paused) });
-      read(`/api/sessions/${id}/logs?${params}`, controller.signal);
+      read(consolePath(id, target, source, archived, paused), controller.signal);
     }
     return () => controller.abort();
   });
   $effect(() => {
-    if (tail && lines.length)
+    if (!archived && tail && lines.length)
       tick().then(() => {
         if (log) log.scrollTop = log.scrollHeight;
       });
@@ -161,14 +162,14 @@
       aria-pressed={wrap}
       onclick={() => (wrap = !wrap)}><WrapText size={15} /></button
     >
-    <button
+    {#if !archived}<button
       class="btn"
       class:active={tail}
       title="Follow output"
       aria-label="Follow output"
       aria-pressed={tail}
       onclick={() => (tail = !tail)}><ArrowDownToLine size={15} /></button
-    >
+    >{/if}
     <button
       class="btn"
       title="Download visible logs"
@@ -179,19 +180,19 @@
   </div>
   {#if failure}
     <div class="notice">
-      {failure}<button class="btn" onclick={() => attempt++}><RefreshCw size={14} />Reconnect</button>
+      {failure}<button class="btn" onclick={() => attempt++}><RefreshCw size={14} />{archived ? 'Retry' : 'Reconnect'}</button>
     </div>
   {/if}
-  <div bind:this={log} class="console" class:interactive={resource?.interactive} class:wrap role="log" aria-live="off">
+  <div bind:this={log} class="console" class:interactive={!archived && resource?.interactive} class:archived class:wrap role="log" aria-live="off">
     {#each lines as line, i}
       <div class:error={/\b(ERROR|FATAL)\b/i.test(line)} class:warn={/\bWARN(ING)?\b/i.test(line)}>
         <span>{i + 1}</span><code>{line}</code>
       </div>
     {:else}
-      <p>{query ? 'No matching lines' : paused ? 'No console output' : 'Waiting for ' + source + '…'}</p>
+      <p>{query ? 'No matching lines' : archived ? 'No saved output' : paused ? 'No console output' : 'Waiting for ' + source + '…'}</p>
     {/each}
   </div>
-  {#if resource?.interactive}
+  {#if !archived && resource?.interactive}
     <form onsubmit={sendLine}>
       <label class="search">
         <span aria-hidden="true">›</span>
@@ -210,6 +211,7 @@
   form label { flex: 1; }
   form input { font-family: var(--mono); }
   .console.interactive { height: calc(100dvh - 284px); }
+  .console.archived { height: calc(100dvh - 278px); }
   .console {
     height: calc(100dvh - 230px);
     min-height: 280px;

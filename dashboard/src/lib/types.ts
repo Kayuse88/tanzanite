@@ -31,6 +31,14 @@ export interface Session {
   resources: Resource[];
 }
 
+export interface RunInfo {
+  id: string;
+  startedAt: number;
+  endedAt: number | null;
+  runtime: string;
+  state: string;
+}
+
 export type Attributes = Record<string, string>;
 export interface LogRecord {
   time: number;

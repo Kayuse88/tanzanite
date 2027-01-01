@@ -5,6 +5,7 @@ import {
   mermaid,
   endpointUrl,
   groupTraces,
+  recordedWindow,
   selectTelemetry,
   stateClass,
   summary,
@@ -56,6 +57,20 @@ test('session bounds include related spans without including other services or e
   };
   assert.deepEqual(selectTelemetry(data, session, 4000, 15), { spans: [root, child], metrics: [], logs: [] });
   assert.deepEqual(selectTelemetry(data, undefined, 4000, 15), data);
+});
+
+test('history ranges end at shutdown or the last available sample after an interruption', () => {
+  const run = { id: 'previous', startedAt: 100, endedAt: 5000, state: 'completed', runtime: 'rust' };
+  const data: Telemetry = {
+    logs: [{ time: 800, service: 'cache', severity: 'INFO', message: 'ready', attributes: {} }],
+    spans: [root],
+    metrics: [{ time: 4800, service: 'db', name: 'size', value: 42, unit: 'B', attributes: {} }]
+  };
+  assert.deepEqual(recordedWindow(run, data), { start: 100, end: 5000 });
+  const interrupted = { ...run, state: 'interrupted', endedAt: null };
+  assert.deepEqual(recordedWindow(interrupted, data), { start: 100, end: 4800 });
+  const empty = recordedWindow(interrupted, { logs: [], spans: [], metrics: [] });
+  assert.ok(empty.start < empty.end);
 });
 
 test('buckets count boundaries once and ignore out-of-range timestamps', () => {

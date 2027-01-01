@@ -234,7 +234,7 @@ async fn execute_session(
         eprintln!("Runtime: {runtime}");
         let dashboard_server = async {
             match dashboard {
-                Some(server) => server.serve(api.clone(), &descriptor).await,
+                Some(server) => server.serve(api.clone(), &descriptor, recording).await,
                 None => future::pending().await,
             }
         };

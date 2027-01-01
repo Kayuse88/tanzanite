@@ -6,13 +6,13 @@
     name,
     address,
     schemes,
-    demo,
+    copyOnly,
     full = false
   }: {
     name: string;
     address: string;
     schemes?: Resource['endpoint_schemes'];
-    demo: boolean;
+    copyOnly: boolean;
     full?: boolean;
   } = $props();
   let href = $derived(endpointUrl(name, address, schemes));
@@ -25,13 +25,13 @@
 </script>
 
 <span class="endpoint">
-  {#if href && !demo}
+  {#if href && !copyOnly}
     <a {href} target="_blank" rel="noreferrer" onclick={(event) => event.stopPropagation()}
       >{full ? href : address}<ArrowUpRight size={14} /></a
     >
   {:else}
     <button
-      class:sample={demo && href}
+      class:sample={copyOnly && href}
       title="Copy endpoint"
       onclick={(event) => {
         event.stopPropagation();
@@ -39,10 +39,10 @@
       }}
     >
       {full && href ? href : address}
-      {#if copied}<Check size={13} color="var(--green)" />{:else if demo && href}<Copy size={12} />{/if}
+      {#if copied}<Check size={13} color="var(--green)" />{:else if copyOnly && href}<Copy size={12} />{/if}
     </button>
   {/if}
-  {#if full && href && !demo}
+  {#if full && href && !copyOnly}
     <button aria-label="Copy endpoint" onclick={copy}
       >{#if copied}<Check size={14} color="var(--green)" />{:else}<Copy size={14} />{/if}</button
     >

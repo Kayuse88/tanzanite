@@ -17,12 +17,14 @@
     traces,
     data,
     session,
+    archived,
     start,
     end,
     open
   }: {
     traces: Trace[];
     session?: Session;
+    archived: boolean;
     data: Telemetry;
     start: number;
     end: number;
@@ -47,7 +49,7 @@
     session
       ? [
           {
-            label: 'Running',
+            label: archived ? 'Running at snapshot' : 'Running',
             icon: Radio,
             color: 'var(--green)',
             value:
@@ -61,7 +63,7 @@
             color: '#55bcf7',
             value: session.resources.reduce((n, r) => n + Object.keys(r.endpoints).length, 0)
           },
-          { label: 'Uptime', icon: Timer, color: 'var(--accent)', value: elapsed }
+          { label: archived ? 'Duration' : 'Uptime', icon: Timer, color: 'var(--accent)', value: elapsed }
         ]
       : [
           {

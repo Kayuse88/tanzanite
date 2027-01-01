@@ -162,6 +162,8 @@ All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--s
 
 ### Run history
 
+Open [Run history](dashboard/README.md#review-earlier-runs) in the current dashboard to inspect a previous run in read-only mode. Choose **Back to live** to return to the running application.
+
 Use `tanzanite history` in the Host project, or pass `--manifest-path path/to/host/Cargo.toml`. Copy a run ID from the list to inspect it even after the Host stops. No dashboard or running application is required.
 
 ```sh

@@ -405,6 +405,26 @@ header {
 .live:disabled {
   cursor: default;
 }
+.history.active,
+.history.active svg,
+.recorded {
+  color: var(--accent);
+}
+.recorded {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.recorded span {
+  color: var(--muted);
+  text-transform: capitalize;
+  margin-left: auto;
+}
 main {
   overflow: auto;
   min-height: 0;
@@ -703,6 +723,8 @@ dd {
   }
   .crumb,
   .crumb-label,
+  .history span,
+  .history svg:last-child,
   header > .divider {
     display: none;
   }

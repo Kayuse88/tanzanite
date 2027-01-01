@@ -1,4 +1,4 @@
-import type { HealthStatus, Resource, ResourceAction, Session, Span, Telemetry } from './types.ts';
+import type { HealthStatus, Resource, ResourceAction, RunInfo, Session, Span, Telemetry } from './types.ts';
 
 export const sections = [
   'Overview',
@@ -16,6 +16,18 @@ export const ranges = new Map([
   [30, 'Last 30 minutes'],
   [60, 'Last hour']
 ]);
+
+// An interrupted run can lack an end timestamp. Anchor its charts to its last
+// recorded sample instead of the viewer's wall clock. Always keep a nonzero range.
+export function recordedWindow(run: RunInfo, data: Telemetry) {
+  const timestamps = [
+    ...data.logs.map((r) => r.time),
+    ...data.spans.map((s) => s.start),
+    ...data.metrics.map((m) => m.time)
+  ];
+  const end = run.endedAt ?? Math.max(run.startedAt, ...timestamps);
+  return { start: Math.min(run.startedAt, end - 1, ...timestamps), end };
+}
 
 export function workspace(session: Session) {
   return session.workspace.split(/[\\/]/).filter(Boolean).at(-1) || 'Host';

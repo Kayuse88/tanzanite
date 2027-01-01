@@ -27,7 +27,7 @@
     navigate: Navigate;
     start: number;
     end: number;
-    configure: () => void;
+    configure?: () => void;
     recent?: boolean;
     service?: string;
     mode?: string;
@@ -146,7 +146,7 @@
   <div class="empty">
     {#if !records.length}
       No {view.toLowerCase()} received in this time range.
-      <button class="link" onclick={configure}>Connect OpenTelemetry <ArrowRight size={14} /></button>
+      {#if configure}<button class="link" onclick={configure}>Connect OpenTelemetry <ArrowRight size={14} /></button>{/if}
     {:else}
       No matching {view.toLowerCase()}. <button class="link" onclick={reset}>Clear filters</button>
     {/if}

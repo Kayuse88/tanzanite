@@ -10,6 +10,12 @@ Local service runs open the browser by default. Use `tanzanite run --no-open` or
 
 Treat the printed URL as a credential. Its fragment contains a separate dashboard token that lets the browser read the session, control individual resources and stop the Host. The page removes the fragment and saves the token in tab-scoped session storage for reloads. To open a fresh tab, use the full URL from the terminal. Each new run gets its own URL.
 
+## Review earlier runs
+
+Open **Run history** in a running Host’s dashboard and select a previous run by start time or run ID. The Host keeps up to ten previous runs, including runs with the dashboard disabled. Use **Back to live** to return to the running session. The Host continues collecting live telemetry while you inspect history.
+
+The **Read-only** view shows saved resource state, captured console output and telemetry. **Entire run** displays all retained records. Shorter time ranges end when the run finished. For interrupted runs the Host estimates that time from the last database write. Endpoint buttons copy the recorded address. Resource commands, input, console streaming and Host shutdown are available only in the live view.
+
 ## Inspect a session
 
 - Choose a resource to see its status, endpoints, PID and dependencies. The graph shows readiness and completion waits, endpoint references and services imported with `.reference()` or `.reference_as()`. Drag to pan, use the zoom controls, and select the percentage to fit the graph. **Export Mermaid** downloads the visible topology without paths, arguments or credentials.
@@ -30,7 +36,7 @@ Enable OpenTelemetry instrumentation and SDK exporters in your workloads. The Ho
 
 The receiver accepts OTLP/HTTP JSON or Protobuf with optional gzip at `/v1/logs`, `/v1/traces` and `/v1/metrics`. Requests are limited to 4 MiB before and after decompression. The receiver accepts local telemetry without the browser token. Keep the service on loopback in a trusted development environment. Use `.otel_protocol(OtlpProtocol::Grpc)` to select OTLP/gRPC on the same receiver. Both transports record logs, traces and metrics in the same history. Dockerfile resources automatically use the collector through a private DCP tunnel. Use `.otel()` to opt other containers in, or `.otel_protocol(OtlpProtocol::Disabled)` to skip automatic exporter configuration. The tunnel exposes only telemetry ingestion.
 
-The Metrics page shows a histogram’s latest distribution on the count chart, alongside the count and mean time series. Each distribution supports up to 512 buckets. An export can contain at most 32,768 buckets in total. The Host keeps up to 2,000 records per signal in SQLite and evicts older metrics as needed to keep at most 32,768 buckets. The dashboard shows up to an hour of data, including services that use custom names. Resource-specific filters match the resource name against `service.name`. Missing spans or evicted records can affect trace summaries.
+The Metrics page shows a histogram’s latest distribution on the count chart, alongside the count and mean time series. Each distribution supports up to 512 buckets. An export can contain at most 32,768 buckets in total. The Host keeps up to 2,000 records per signal per run in SQLite and evicts older metrics as needed to keep at most 32,768 buckets. The live dashboard shows up to an hour of data, including services that use custom names. Resource-specific filters match the resource name against `service.name`. Missing spans or evicted records can affect trace summaries.
 
 ## Develop the UI
 

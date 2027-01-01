@@ -225,6 +225,7 @@ async fn run_example(enabled: bool) -> Result<()> {
     cmd.current_dir(&root)
         .args(["run", "--manifest-path", "examples/hello-http/Cargo.toml"])
         .env("TANZANITE_RUNTIME_DIR", &runtime)
+        .env("TANZANITE_DATA_DIR", dir.path().join("data"))
         .env_remove("TANZANITE_DASHBOARD")
         .env_remove("TANZANITE_DASHBOARD_OPEN");
     cmd.arg(if enabled {

@@ -35,7 +35,7 @@
     end: number;
     demo: boolean;
     inspect: (r: Resource) => void;
-    execute: (resource: Resource, action: ResourceAction) => void;
+    execute?: (resource: Resource, action: ResourceAction) => void;
     overview?: boolean;
   } = $props();
   let graph = $state(false);
@@ -175,7 +175,7 @@
           {/each}
           <th class="endpoint">Endpoint</th>
           <th class="activity" title="Spans and log records in the selected interval">Activity</th>
-          <th class="more">Actions</th>
+          <th class="more">{execute ? 'Actions' : 'Details'}</th>
         </tr>
       </thead>
       <tbody>
@@ -208,7 +208,8 @@
             </td>
             <td class="endpoint">
               {#if entries.length}
-                <Endpoint name={entries[0][0]} address={entries[0][1]} schemes={resource.endpoint_schemes} {demo} />
+                <Endpoint name={entries[0][0]} address={entries[0][1]} schemes={resource.endpoint_schemes}
+                  copyOnly={demo || !execute} />
                 {#if entries.length > 1}<button class="count" onclick={() => inspect(resource)}
                     >+{entries.length - 1}</button
                   >{/if}
@@ -228,7 +229,7 @@
             </td>
             <td class="more">
               <div class="controls">
-                <ResourceActions {resource} {execute} compact />
+                {#if execute}<ResourceActions {resource} {execute} compact />{/if}
                 <button
                   class="icon"
                   aria-label={'Details for ' + resource.name}

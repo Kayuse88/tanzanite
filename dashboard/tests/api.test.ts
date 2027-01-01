@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { api, connect, controlResource } from '../src/lib/api.ts';
+import { api, connect, consolePath, controlResource, loadView, pastRuns } from '../src/lib/api.ts';
 
 test('only authenticated dashboard requests reach the Host and reloads reuse the tab token', async (t) => {
   const storage = new Map<string, string>();
@@ -65,4 +65,52 @@ test('resource commands target only the named service and surface Host errors', 
     assert.equal(request.headers.get('x-tanzanite-token'), 'test-secret');
     assert.equal(request.headers.get('x-tanzanite'), 'dashboard');
   }
+});
+
+test('history requests are authenticated, scoped to a run and never follow console streams', async (t) => {
+  const run = { id: 'previous', startedAt: 100, endedAt: 300, state: 'completed', runtime: 'rust' };
+  const records = { logs: [], spans: [], metrics: [] };
+  const responses = [[run], run, records, [{ id: 'live' }], records];
+  const controller = new AbortController();
+  const paths: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    paths.push(path);
+    assert.equal(options.signal, controller.signal);
+    assert.equal(new Headers(options.headers).get('x-tanzanite-token'), 'secret');
+    assert.equal(options.method ?? 'GET', 'GET');
+    return Response.json(responses.shift());
+  });
+  connect('secret');
+  t.after(() => connect(''));
+  assert.deepEqual(await pastRuns(controller.signal), [run]);
+  const { session, telemetry } = await loadView(run, controller.signal);
+  assert.deepEqual(session, run);
+  assert.deepEqual(telemetry, records);
+  const live = await loadView(undefined, controller.signal);
+  assert.equal(live.session.id, 'live');
+  assert.deepEqual(paths.slice(0, 4), [
+    '/api/runs', '/api/runs/previous', '/api/runs/previous/telemetry?since=0', '/api/sessions'
+  ]);
+  assert.match(paths[4], /^\/api\/telemetry\?since=\d+$/);
+  assert.equal(consolePath('previous', 'web', 'stderr', true, false),
+    '/api/runs/previous/logs?name=web&source=stderr');
+  assert.equal(consolePath('live', 'web', 'stdout', false, false),
+    '/api/sessions/live/logs?name=web&source=stdout&follow=true');
+});
+
+test('expired or mismatched historical snapshots never pick up data from the live Host', async (t) => {
+  const run = { id: 'previous', startedAt: 100, endedAt: null, state: 'interrupted', runtime: 'rust' };
+  let expired = false;
+  const paths: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    paths.push(path);
+    return expired ? new Response('', { status: 404 }) : Response.json({ id: 'live' });
+  });
+  connect('secret');
+  t.after(() => connect(''));
+  const { signal } = new AbortController();
+  await assert.rejects(loadView(run, signal), /Unexpected run/);
+  expired = true;
+  await assert.rejects(loadView(run, signal), /unavailable/);
+  assert.ok(paths.every((path) => path.startsWith('/api/runs/previous')));
 });
