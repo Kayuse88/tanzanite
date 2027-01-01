@@ -29,6 +29,7 @@
     LockKeyhole,
     X,
     FileArchive,
+    Upload,
     Download,
     Monitor
   } from '@lucide/svelte';
@@ -49,6 +50,8 @@
   import { api, connect, controlResource, loadView } from '$lib/api';
   import RunHistory from '$lib/RunHistory.svelte';
   import ExportTelemetry from '$lib/ExportTelemetry.svelte';
+  import ImportTelemetry from '$lib/ImportTelemetry.svelte';
+  import type { Snapshot } from '$lib/archive';
   import mark from '$lib/mark.svg?inline';
   import Overview from '$lib/Overview.svelte';
   import ResourceIcon from '$lib/ResourceIcon.svelte';
@@ -74,6 +77,7 @@
   const actionErrors = new SvelteMap<string, string>();
   let live = $state.raw<Session>();
   let recording = $state.raw<RunInfo>();
+  let imported = $state.raw<Snapshot>();
   let snapshot = $state.raw<Session>();
   let session = $derived(
     snapshot && pending.size
@@ -95,7 +99,7 @@
   let refresh = $state(5);
   let now = $state(0);
   let origin = $state('');
-  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions' | 'history' | 'export'>('');
+  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions' | 'history' | 'export' | 'import'>('');
   let detail = $state('');
   let completedCommand = $state('');
   let query = $state('');
@@ -105,13 +109,13 @@
   let stopped = $state(false);
   let resources = $derived(session?.resources || []);
   let resource = $derived(resources.find((r) => r.name === detail));
-  let recorded = $derived(recording && recordedWindow(recording, source));
+  let recorded = $derived(imported ?? (recording && recordedWindow(recording, source)));
   let end = $derived(recorded?.end ?? (demo ? Math.floor(now / 15000) * 15000 : now));
   let start = $derived(recorded && !duration ? recorded.start : end - duration * 60_000);
   // The server isolates runs. Include services whose explicit OTEL_SERVICE_NAME
   // differs from the Host resource name.
   let data = $derived(
-    demo ? demoTelemetry(end, minutes) : duration ? selectTelemetry(source, undefined, end, duration) : source
+    demo && !imported ? demoTelemetry(end, minutes) : duration ? selectTelemetry(source, undefined, end, duration) : source
   );
   let traces = $derived(groupTraces(data.spans));
   let match = $derived(query.trim().toLowerCase());
@@ -164,22 +168,36 @@
     });
     return loading;
   }
-  function selectRun(run?: RunInfo) {
+  function selectRun(run?: RunInfo, file?: Snapshot) {
     if (pending.size || stopping || stopped) return;
-    if (run?.id === recording?.id && !failure) return close();
+    if (!file && run?.id === recording?.id && !failure) return close();
     request?.abort();
     loading = undefined;
+    imported = file;
     recording = run;
-    snapshot = undefined;
-    source = empty;
+    snapshot = file?.session;
+    source = file?.data ?? empty;
     failure = '';
     archivedMinutes = 0;
     actionErrors.clear();
-    showPage(page);
-    load();
+    if (file) {
+      const { spans, logs, metrics } = file.data;
+      navigate(spans.length ? 'Traces' : logs.length ? 'Structured logs' : metrics.length ? 'Metrics' : 'Overview');
+    } else {
+      showPage(page);
+      load();
+    }
+  }
+  function review(file: Snapshot) {
+    // Never use an imported ID to select a local recording, even if the
+    // file was exported by the same Host.
+    selectRun({
+      id: 'imported', state: 'Imported', runtime: 'Local file',
+      startedAt: file.start, endedAt: file.end
+    }, file);
   }
   async function refreshSession(signal: AbortSignal) {
-    if (stopped) return;
+    if (stopped || imported) return;
     if (demo) {
       now = Date.now();
       snapshot ??= exampleSession(now);
@@ -360,7 +378,7 @@
       <span class="divider"></span>
       <div class="workspace-name">
         <Layers3 size={16} /><span>{session ? workspace(session) : 'Host'}</span>
-        {#if demo}<small>Demo</small>{/if}
+        {#if demo && !imported}<small>Demo</small>{/if}
       </div>
       <span class="crumb">/</span><span class="crumb-label">{page}</span>
       <div class="actions push">
@@ -375,7 +393,7 @@
             onclick={() => (modal = 'history')}
           >
             <History size={15} />
-            <span>{recording ? recording.id.slice(0, 8) : 'Run history'}</span>
+            <span>{recording && !imported ? recording.id.slice(0, 8) : 'Run history'}</span>
             <ChevronDown size={13} />
           </button>
         {/if}
@@ -433,6 +451,7 @@
             <Monitor size={24} />
             <p>{failure}</p>
             <button class="btn" onclick={load} disabled={busy}>Retry</button>
+            <button class="btn" onclick={() => (modal = 'import')}><Upload size={15} />Import telemetry</button>
           </div>
         {:else if !session}
           <div class="empty">{recording ? 'Opening snapshot…' : 'Connecting to Tanzanite…'}</div>
@@ -446,7 +465,7 @@
               <div class="actions">
                 {#if page !== 'Console logs'}
                   <label class="range btn"
-                    ><Clock3 size={15} />{ranges.get(duration) ?? 'Entire run'}<ChevronDown size={14} />
+                    ><Clock3 size={15} />{ranges.get(duration) ?? (imported ? 'Entire file' : 'Entire run')}<ChevronDown size={14} />
                     <select
                       aria-label="Time range"
                       value={duration}
@@ -455,7 +474,7 @@
                         else minutes = Number(event.currentTarget.value);
                       }}
                     >
-                      {#if recording}<option value={0}>Entire run</option>{/if}
+                      {#if recording}<option value={0}>{imported ? 'Entire file' : 'Entire run'}</option>{/if}
                       {#each ranges as [value, label]}<option {value}>{label}</option>{/each}
                     </select>
                   </label>
@@ -522,9 +541,13 @@
               </section>
             {/if}
           {:else if page === 'Console logs'}
-            <Console {session} {data} bind:service {paused} {consoleReload} archived={!!recording} />
+            {#if imported}
+              <div class="empty">Telemetry files do not include console output.</div>
+            {:else}
+              <Console {session} {data} bind:service {paused} {consoleReload} archived={!!recording} />
+            {/if}
           {:else}
-            {#key page}
+            {#key [page, imported]}
               <Signals
                 view={page}
                 {traces}
@@ -570,6 +593,8 @@
   <RunHistory {live} selected={recording} select={selectRun} {close} />
 {:else if modal === 'export' && session}
   <ExportTelemetry view={{ session, data, start, end }} {close} />
+{:else if modal === 'import'}
+  <ImportTelemetry {review} {close} />
 {:else if modal === 'actions'}
   <Modal title={recording ? 'Run details' : 'Session actions'} {close}>
     {#if session}
@@ -578,19 +603,19 @@
         <dd>{session.workspace}</dd>
         <dt>Run ID</dt>
         <dd><code>{session.id}</code></dd>
-        <dt>Started</dt>
-        <dd>{new Date(session.startedAt).toLocaleString()}</dd>
+        <dt>{imported ? 'Window start' : 'Started'}</dt>
+        <dd>{new Date(imported?.start ?? session.startedAt).toLocaleString()}</dd>
         {#if recording}
-          <dt>Ended</dt>
-          <dd>{recording.endedAt ? new Date(recording.endedAt).toLocaleString() : 'Unknown'}</dd>
-          <dt>Runtime</dt>
+          <dt>{imported ? 'Window end' : 'Ended'}</dt>
+          <dd>{recording.endedAt != null ? new Date(recording.endedAt).toLocaleString() : 'Unknown'}</dd>
+          <dt>{imported ? 'Source' : 'Runtime'}</dt>
           <dd>{recording.runtime}</dd>
         {:else}
           <dt>Host PID</dt>
           <dd>{session.pid}</dd>
         {/if}
       </dl>
-      {#if demo}<p>This demo uses simulated resources and telemetry. Endpoints copy sample addresses.</p>{/if}
+      {#if demo && !imported}<p>This demo uses simulated resources and telemetry. Endpoints copy sample addresses.</p>{/if}
     {/if}
     {#if !recording}<button class="menu-line" onclick={() => (modal = 'settings')}
       ><Radio size={16} />Connect OpenTelemetry</button
@@ -600,9 +625,12 @@
     </button>
     <button
       class="menu-line"
-      onclick={() => download(JSON.stringify({ session, data }, null, 2), 'tanzanite-snapshot.json')}
+      onclick={() => download(JSON.stringify({ session, data, start, end }, null, 2), 'tanzanite-snapshot.json')}
       ><Download size={16} />Export current snapshot</button
     >
+    <button class="menu-line" disabled={!!pending.size || stopping} onclick={() => (modal = 'import')}>
+      <Upload size={16} />Import telemetry…
+    </button>
     {#if !demo && !recording && session}<button class="menu-line danger" onclick={() => (modal = 'stop')}
         ><CircleStop size={16} />Stop Host session</button
       >{/if}

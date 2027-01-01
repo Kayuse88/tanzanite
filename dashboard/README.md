@@ -24,6 +24,14 @@ Open **Session actions** or **Run details** and choose **Export telemetry**. The
 
 Choose **Export current snapshot** for a single JSON file containing the session and all three signals in the current time range. That snapshot includes the workspace path. Review either format for sensitive telemetry before sharing.
 
+Use **Import telemetry** in the same menu to open another developer's file in a read-only view. The dashboard accepts Tanzanite ZIP archives, current and older JSON snapshots, filtered trace and structured log downloads, and JSON from `tanzanite otel logs`, `spans` or `metrics`. A CLI trace summary lacks span data, so export its spans to inspect a waterfall.
+
+```sh
+tanzanite otel spans --run "$id" --trace-id "$trace_id" --json > spans.json
+```
+
+Files stay in the current tab. Switching runs or reloading clears the imported view. Imported data never enters the Host's SQLite history and cannot control workloads. **Back to live** returns to the running session. Imports are limited to 32 MiB for the file and its uncompressed contents, 20,000 records per signal and 1,024 resources.
+
 ## Inspect a session
 
 - Choose a resource to see its status, endpoints, PID and dependencies. The graph shows readiness and completion waits, endpoint references and services imported with `.reference()` or `.reference_as()`. Drag to pan, use the zoom controls, and select the percentage to fit the graph. **Export Mermaid** downloads the visible topology without paths, arguments or credentials.
@@ -33,7 +41,7 @@ Choose **Export current snapshot** for a single JSON file containing the session
 - Services keep their published addresses. Other services keep running and may see connection failures while a dependency is down. Starting or restarting a container may recreate it and discard data outside its mounts. The dashboard asks for confirmation first.
 - Resource details show the container **Lifetime**. Ending the Host session removes session containers and leaves running persistent containers available for reuse. Use **Stop** on a persistent container to stop it explicitly.
 - Open **Console logs** to follow stdout or stderr. Select an individual replica or the combined stream. Unix processes declared with `.interactive()` also accept single-line input. Pause updates to read a snapshot. Download the visible results or use **⌘ K** or **Ctrl K** to jump to a resource or page.
-- Use **Session actions** in the header to export the current resource list and telemetry window as JSON or stop the whole session after confirmation. The snapshot excludes raw console output. Export anything you need before stopping.
+- Use **Session actions** in the header to [share telemetry](#share-telemetry) or stop the whole session after confirmation.
 - **Overview** shows request statistics when traces arrive. Otherwise, it shows running resources, endpoint count and uptime. P95 is the nearest-rank 95th percentile of observed trace duration. A trace counts as failed if any span reports an error. Resource activity bars show span and structured log counts relative to that resource’s peak.
 
 The Host masks exact values of declared secrets and external connection strings in console streams, status messages and telemetry text. Partial values and transformed strings can still appear. Keep credentials out of logs and telemetry. See [secret handling](../README.md#parameters-secrets-and-reference-expressions).

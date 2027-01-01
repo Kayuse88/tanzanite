@@ -14,6 +14,7 @@ const licenses = [
   'clsx/license',
   'devalue/LICENSE',
   'fflate/LICENSE',
+  'zod/LICENSE',
   'esm-env/LICENSE'
 ];
 const notices = licenses.map((path) => {
