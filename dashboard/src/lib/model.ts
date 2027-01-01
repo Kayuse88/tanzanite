@@ -9,7 +9,7 @@ export const sections = [
   'Metrics'
 ] as const;
 export type Section = (typeof sections)[number];
-export type Navigate = (page: Section, resource?: string, traceId?: string) => void;
+export type Navigate = (page: Section, resource?: string, traceId?: string, spanId?: string) => void;
 export const ranges = new Map([
   [5, 'Last 5 minutes'],
   [15, 'Last 15 minutes'],

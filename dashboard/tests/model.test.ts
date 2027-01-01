@@ -91,6 +91,18 @@ test('demo windows retain trace and log identities as the time range changes', (
   assert.deepEqual(selectTelemetry(long, undefined, now, 5), short);
 });
 
+test('a job links to its publisher without merging separate trace waterfalls', () => {
+  const data = demoTelemetry(1800000000000, 5);
+  const job = data.spans.find((span) => span.service === 'worker' && span.links?.length)!;
+  const link = job.links![0];
+  const traces = groupTraces(data.spans);
+  assert.notEqual(link.traceId, job.traceId);
+  assert.deepEqual(traces.find((t) => t.id === job.traceId)?.spans, [job]);
+  const source = traces.find((t) => t.id === link.traceId)?.spans.find((s) => s.spanId === link.spanId);
+  assert.equal(source?.name, 'publish');
+  assert.equal(source?.service, 'rabbitmq');
+});
+
 test('health results remain separate from process state and clear on restart', () => {
   const session = exampleSession(0);
   const api = session.resources[1];

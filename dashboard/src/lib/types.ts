@@ -55,6 +55,14 @@ export interface SpanEvent {
   attributes: Attributes;
   droppedAttributesCount?: number;
 }
+export interface SpanLink {
+  traceId: string;
+  spanId: string;
+  traceState?: string;
+  flags?: number;
+  attributes: Attributes;
+  droppedAttributesCount?: number;
+}
 export interface Span {
   traceId: string;
   spanId: string;
@@ -67,6 +75,8 @@ export interface Span {
   attributes: Attributes;
   events?: SpanEvent[];
   droppedEventsCount?: number;
+  links?: SpanLink[];
+  droppedLinksCount?: number;
 }
 export interface Metric {
   service: string;

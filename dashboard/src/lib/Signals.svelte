@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Search, Download, ArrowRight, X, CircleCheck, CircleAlert } from '@lucide/svelte';
+  import { Search, Download, ArrowLeft, ArrowRight, X, CircleCheck, CircleAlert } from '@lucide/svelte';
   import { download, formatNumber, formatTime, type Trace, type Navigate } from './model';
-  import type { Resource, Telemetry, LogRecord, Span } from './types';
+  import type { Resource, Telemetry, LogRecord, SpanLink } from './types';
   import ResourceIcon from './ResourceIcon.svelte';
   import Metrics from './Metrics.svelte';
   import Modal from './Modal.svelte';
@@ -18,7 +18,8 @@
     recent = false,
     service = $bindable(''),
     mode = $bindable('all'),
-    trace = $bindable('')
+    trace = $bindable(''),
+    spanId = $bindable('')
   }: {
     view: 'Traces' | 'Structured logs' | 'Metrics';
     traces: Trace[];
@@ -32,12 +33,14 @@
     service?: string;
     mode?: string;
     trace?: string;
+    spanId?: string;
   } = $props();
   let query = $state('');
   let severity = $state('');
   let limit = $state(100);
   let selectedLog = $state.raw<LogRecord>();
-  let selectedSpan = $state.raw<Span>();
+  let previous = $state<{ trace: string; spanId: string }[]>([]);
+  let spanDetails = $state<HTMLDListElement>();
   let search = $derived(query.trim().toLowerCase());
   let records = $derived(view === 'Metrics' ? data.metrics : view === 'Traces' ? data.spans : data.logs);
   let services = $derived(
@@ -56,7 +59,10 @@
         (!service || t.spans.some((s) => s.service === service)) &&
         (!search ||
           t.id.includes(search) ||
-          t.spans.some((s) => JSON.stringify(s).toLowerCase().includes(search)))
+          t.spans.some((s) =>
+            JSON.stringify([s.service, s.name, s.spanId, s.attributes, s.events, s.links])
+              .toLowerCase().includes(search)
+          ))
     );
     if (mode === 'slow') items.sort((a, b) => b.duration - a.duration);
     return items;
@@ -76,18 +82,35 @@
           .reverse()
   );
   let detail = $derived(traces.find((t) => t.id === trace));
+  let selectedSpan = $derived(detail?.spans.find((s) => s.spanId === spanId));
   let linked = $derived(data.logs.filter((l) => l.traceId === trace));
   let visible = $derived(view === 'Traces' ? filtered.length : logs.length);
+  $effect(() => {
+    if (trace && spanId) spanDetails?.scrollIntoView({ block: 'nearest' });
+  });
   function reset() {
     service = '';
     query = '';
     mode = 'all';
-    trace = '';
+    close();
     severity = '';
   }
   function close() {
     trace = '';
-    selectedSpan = undefined;
+    spanId = '';
+    previous = [];
+  }
+  function follow(link: SpanLink) {
+    previous.push({ trace, spanId });
+    trace = link.traceId;
+    spanId = link.spanId;
+  }
+  function back() {
+    const source = previous.pop();
+    if (source) {
+      trace = source.trace;
+      spanId = source.spanId;
+    }
   }
   function open(t: Trace) {
     if (recent) navigate('Traces', '', t.id);
@@ -237,13 +260,16 @@
         <dd><code>{value}</code></dd>{/each}
     </dl>
     {#if selectedLog.traceId}
-      <button class="link" onclick={() => navigate('Traces', '', selectedLog?.traceId)}
+      <button class="link" onclick={() => navigate('Traces', '', selectedLog?.traceId, selectedLog?.spanId)}
         >View trace <ArrowRight size={15} /></button
       >
     {/if}
   </Modal>
 {:else if view === 'Traces' && trace}
   <Modal title="Trace details" drawer {close}>
+    {#if previous.length}
+      <button class="link back" onclick={back}><ArrowLeft size={14} />Back to previous span</button>
+    {/if}
     {#if detail}
       <h2>{detail.name}</h2>
       <dl>
@@ -260,13 +286,17 @@
       {#each detail.spans as span}
         <button
           class="span"
-          class:selected={selectedSpan?.spanId === span.spanId}
-          onclick={() => (selectedSpan = span)}
+          class:selected={spanId === span.spanId}
+          aria-pressed={spanId === span.spanId}
+          onclick={() => (spanId = span.spanId)}
         >
           <strong>{span.service}</strong><code>{span.name}</code>
           <small>
             {#if span.events?.length}
               {span.events.length} {span.events.length === 1 ? 'event' : 'events'} ·
+            {/if}
+            {#if span.links?.length}
+              {span.links.length} {span.links.length === 1 ? 'link' : 'links'} ·
             {/if}
             {formatNumber(span.duration)} ms
           </small>
@@ -288,7 +318,9 @@
         </button>
       {/each}
       {#if selectedSpan}
-        <dl>
+        <dl bind:this={spanDetails}>
+          <dt>Operation</dt>
+          <dd>{selectedSpan.service} · <code>{selectedSpan.name}</code></dd>
           <dt>Span ID</dt>
           <dd><code>{selectedSpan.spanId}</code></dd>
           {#if selectedSpan.parentSpanId}<dt>Parent</dt>
@@ -316,6 +348,34 @@
           {/each}
           {#if selectedSpan.droppedEventsCount}<p>Dropped events · {selectedSpan.droppedEventsCount}</p>{/if}
         {/if}
+        {#if selectedSpan.links?.length || selectedSpan.droppedLinksCount}
+          <h3>Span links · {selectedSpan.links?.length ?? 0}</h3>
+          {#each selectedSpan.links ?? [] as link}
+            {@const target = traces.find((t) => t.id === link.traceId)?.spans.find((s) => s.spanId === link.spanId)}
+            <dl>
+              <dt>Trace ID</dt><dd><code>{link.traceId}</code></dd>
+              <dt>Span ID</dt><dd><code>{link.spanId}</code></dd>
+              {#if link.traceState}<dt>Trace state</dt><dd><code>{link.traceState}</code></dd>{/if}
+              {#if link.flags != null}<dt>Flags</dt><dd>{link.flags}</dd>{/if}
+              {#each Object.entries(link.attributes) as [key, value]}
+                <dt>{key}</dt><dd><code>{value}</code></dd>
+              {/each}
+              {#if link.droppedAttributesCount}
+                <dt>Dropped attributes</dt><dd>{link.droppedAttributesCount}</dd>
+              {/if}
+            </dl>
+            {#if target}
+              <button class="link target" onclick={() => follow(link)}>
+                Open {target.service} · {target.name} <ArrowRight size={14} />
+              </button>
+            {:else}
+              <p>Linked span unavailable in this time range.</p>
+            {/if}
+          {/each}
+          {#if selectedSpan.droppedLinksCount}<p>Dropped links · {selectedSpan.droppedLinksCount}</p>{/if}
+        {/if}
+      {:else if spanId}
+        <p>Span <code>{spanId}</code> is unavailable in this time range.</p>
       {/if}
       <h3>Related logs</h3>
       <button class="link" onclick={() => navigate('Structured logs', '', trace)}
@@ -442,6 +502,13 @@
   }
   .event code {
     color: var(--amber);
+  }
+  .back {
+    margin-bottom: 14px;
+  }
+  .target {
+    text-align: left;
+    overflow-wrap: anywhere;
   }
   pre {
     white-space: pre-wrap;

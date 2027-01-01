@@ -84,6 +84,8 @@ async fn otel_queries_are_independent_of_the_dashboard() -> Result<()> {
         ensure!(retry["name"] == "retry" && retry["attributes"]["reason"] == "***");
         ensure!(spans["spans"][1]["parentSpanId"] == spans["spans"][0]["spanId"]);
         ensure!(spans["spans"][1]["service"] == "worker");
+        let link = &spans["spans"][1]["links"][0];
+        ensure!(link["traceId"] == TRACE && link["spanId"] == "1111111111111111");
         let metrics = query(&["otel", "metrics", "api", "--name", "jobs"]).await?;
         ensure!(metrics["metrics"][0]["value"].as_f64() == Some(9.0));
         Ok(())

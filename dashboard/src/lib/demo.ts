@@ -151,6 +151,19 @@ export function demoTelemetry(now: number, minutes: number): Telemetry {
           attributes: { 'db.system': backend }
         }
       );
+      if (backend === 'rabbitmq') {
+        data.spans.push({
+          traceId: hex(time * 37 + 1, 32),
+          spanId: hex(time + 3, 16),
+          service: 'worker',
+          name: 'process job',
+          start: time + duration + 6,
+          duration: 12,
+          error: false,
+          attributes: { 'messaging.system': 'rabbitmq' },
+          links: [{ traceId, spanId: hex(time + 2, 16), attributes: { 'messaging.operation.type': 'publish' } }]
+        });
+      }
       data.logs.push({
         service,
         traceId,

@@ -228,8 +228,10 @@ fn line(signal: &str, row: &Value) -> String {
             format!("{status}  {duration:.3}ms  {name}  trace={trace}  {detail}")
         }
     };
-    if let Some(events) = row["events"].as_array() {
-        detail.push_str(&format!("  events={}", events.len()));
+    for field in ["events", "links"] {
+        if let Some(items) = row[field].as_array() {
+            detail.push_str(&format!("  {field}={}", items.len()));
+        }
     }
     // Exporters can include terminal control sequences and embedded line breaks.
     format!("{clock}  {service}  {}", detail.trim_end()).replace(char::is_control, " ")

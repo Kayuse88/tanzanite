@@ -186,6 +186,38 @@ async fn span_events_retain_times_and_redacted_details_with_drop_counts() {
 }
 
 #[tokio::test]
+async fn span_links_keep_same_and_cross_trace_references_and_mask_metadata() {
+    let linked_trace = "abcdef01234567890fedcba987654321";
+    let linked_span = "abcdef0123456789";
+    let link = json!({"traceId":TRACE,"spanId":linked_span});
+    let span = saved_span(json!({
+        "droppedLinksCount": 1,
+        "links": [
+            link.clone(),
+            {"traceId":linked_trace.to_uppercase(), "spanId":linked_span.to_uppercase(),
+             "traceState":"vendor=secret", "flags":769, "droppedAttributesCount":2,
+             "attributes":[{"key":"secret-key","value":{"stringValue":"secret"}}]},
+            {"traceId":"00000000000000000000000000000000","spanId":linked_span},
+            {"traceId":TRACE,"spanId":"1234"}
+        ]
+    }))
+    .await;
+    assert_eq!(
+        span["links"],
+        json!([
+            {"traceId":TRACE,"spanId":linked_span,"attributes":{}},
+            {"traceId":linked_trace,"spanId":linked_span,"traceState":"vendor=***","flags":769,
+             "attributes":{"***-key":"***"},"droppedAttributesCount":2}
+        ])
+    );
+    assert_eq!(span["droppedLinksCount"], 3);
+    assert!(span.get("parentSpanId").is_none());
+    let span = saved_span(json!({"links":vec![link; 65]})).await;
+    assert_eq!(span["links"].as_array().unwrap().len(), 64);
+    assert_eq!(span["droppedLinksCount"], 1);
+}
+
+#[tokio::test]
 async fn metrics_are_sorted_and_filtered_and_report_distributions() {
     let app = router(Redactor::default());
     let mut metrics = vec![

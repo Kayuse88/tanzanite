@@ -357,6 +357,32 @@ fn span(service: &str, row: Span, mask: &Redactor) -> Result<Record, StatusCode>
             Some(detail)
         },
     );
+    bounded_details::<_, 64, 16384>(
+        &mut value,
+        "links",
+        "droppedLinksCount",
+        row.links,
+        row.dropped_links_count,
+        |link| {
+            // A malformed reference should not discard the rest of the span.
+            let trace = id(&link.trace_id, 16)?;
+            let span = id(&link.span_id, 8)?;
+            let mut detail = json!({"traceId": trace, "spanId": span});
+            if !link.trace_state.is_empty() {
+                detail["traceState"] = text(&mask.redact(&link.trace_state), 512).into();
+            }
+            if link.flags != 0 {
+                detail["flags"] = link.flags.into();
+            }
+            detail_attributes(
+                &mut detail,
+                &link.attributes,
+                link.dropped_attributes_count,
+                mask,
+            );
+            Some(detail)
+        },
+    );
     Ok(Record { time, value })
 }
 

@@ -66,6 +66,7 @@
   let page = $state<Section>('Overview');
   let service = $state('');
   let trace = $state('');
+  let spanId = $state('');
   let mode = $state('all');
   const pending = new SvelteMap<string, ResourceAction>();
   const actionErrors = new SvelteMap<string, string>();
@@ -120,16 +121,17 @@
     mobile = false;
     query = '';
   }
-  const showPage: Navigate = (target, name = '', id = '') => {
+  const showPage: Navigate = (target, name = '', id = '', span = '') => {
     close();
     mode = 'all';
     page = target;
     service = name;
     trace = id;
+    spanId = span;
     document.querySelector('main')?.scrollTo(0, 0);
   };
-  const navigate: Navigate = (target, name, id) => {
-    showPage(target, name, id);
+  const navigate: Navigate = (target, name, id, span) => {
+    showPage(target, name, id, span);
     const hash = '#' + target.toLowerCase().replace(' ', '-');
     if (location.hash !== hash && (location.hash || target !== 'Overview')) pushState(hash, {});
   };
@@ -531,6 +533,7 @@
                 {end}
                 bind:service
                 bind:trace
+                bind:spanId
                 bind:mode
                 configure={recording ? undefined : () => (modal = 'settings')}
               />

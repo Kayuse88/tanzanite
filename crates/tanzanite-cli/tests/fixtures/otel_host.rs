@@ -53,6 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }]}]},
         {"resource":resource("worker"),"scopeSpans":[{"spans":[{
             "name":"save","traceId":trace,"spanId":"2222222222222222","parentSpanId":"1111111111111111",
+            "links":[{"traceId":trace,"spanId":"1111111111111111","traceState":"a=b"}],
             "startTimeUnixNano":(start+1_000_000).to_string(),"endTimeUnixNano":(start+2_000_000).to_string(),
             "status":{"code":2}
         }]}]}
