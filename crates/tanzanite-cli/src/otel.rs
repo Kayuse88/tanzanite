@@ -198,7 +198,7 @@ fn line(signal: &str, row: &Value) -> String {
         ms / 1000 % 60,
         ms % 1000
     );
-    let detail = match signal {
+    let mut detail = match signal {
         "logs" => {
             let mut log = format!("{} {}", text("severity"), text("message"));
             if row["traceId"].is_string() {
@@ -228,6 +228,9 @@ fn line(signal: &str, row: &Value) -> String {
             format!("{status}  {duration:.3}ms  {name}  trace={trace}  {detail}")
         }
     };
+    if let Some(events) = row["events"].as_array() {
+        detail.push_str(&format!("  events={}", events.len()));
+    }
     // Exporters can include terminal control sequences and embedded line breaks.
     format!("{clock}  {service}  {}", detail.trim_end()).replace(char::is_control, " ")
 }

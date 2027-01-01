@@ -86,7 +86,7 @@ Place `--json` before or after the command. Read stdout separately from stderr, 
 | `logs NAME --follow` | One JSON object per line with `line`, `source`, `run_id` and `resource`. Use `--tail` only on snapshots. |
 | `otel logs` | `logs` array of structured events with `time`, `severity`, `message`, attributes and any trace context. Use `--severity ERROR` to match that level. |
 | `otel traces` | `traces` array of summaries with `traceId`, root service and name, participating `services`, `start`, `duration`, `spanCount` and `error`. An error in any retained span marks the trace. |
-| `otel spans` | `spans` array with `traceId`, `spanId`, optional `parentSpanId`, `start`, `duration` and span details. |
+| `otel spans` | `spans` array with `traceId`, `spanId`, optional `parentSpanId`, `start`, `duration` and span details. Optional `events` include `time`, `name` and `attributes`. |
 | `otel metrics` | `metrics` array of points with `time`, `name`, `value`, unit, attributes and any histogram distribution. |
 | `start`, `stop`, `restart`, `command`, `send` | Acknowledgement for the selected run and resource. Input passed to `send` is omitted. Use `wait` or `ps` to inspect the result. |
 | `doctor` | Platform, CLI version, runtime and tool checks. Missing optional tools appear as null. |

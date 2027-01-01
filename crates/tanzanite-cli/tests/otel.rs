@@ -80,6 +80,8 @@ async fn otel_queries_are_independent_of_the_dashboard() -> Result<()> {
         ensure!(trace["services"] == serde_json::json!(["api", "worker"]));
         let spans = query(&["otel", "spans", "--trace-id", TRACE]).await?;
         ensure!(spans["spans"][0]["spanId"] == "1111111111111111");
+        let retry = &spans["spans"][0]["events"][0];
+        ensure!(retry["name"] == "retry" && retry["attributes"]["reason"] == "***");
         ensure!(spans["spans"][1]["parentSpanId"] == spans["spans"][0]["spanId"]);
         ensure!(spans["spans"][1]["service"] == "worker");
         let metrics = query(&["otel", "metrics", "api", "--name", "jobs"]).await?;

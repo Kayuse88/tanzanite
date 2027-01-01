@@ -47,6 +47,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let traces = json!({"resourceSpans":[
         {"resource":resource(&service),"scopeSpans":[{"spans":[{
             "name":"checkout","traceId":trace,"spanId":"1111111111111111",
+            "events":[{"timeUnixNano":(start+500_000).to_string(),"name":"retry",
+                "attributes":[{"key":"reason","value":{"stringValue":env::var("INJECTED")?}}]}],
             "startTimeUnixNano":start.to_string(),"endTimeUnixNano":(start+5_000_000).to_string()
         }]}]},
         {"resource":resource("worker"),"scopeSpans":[{"spans":[{

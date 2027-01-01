@@ -126,6 +126,65 @@ async fn json_and_gzipped_protobuf_correlate_spans_and_structured_logs() {
     }
 }
 
+// Round-trip nested span details through both wire encodings, SQLite and
+// the two projections used by the dashboard and `otel spans --json`.
+async fn saved_span(details: Value) -> Value {
+    let mut span = json!({"traceId":TRACE, "spanId":SPAN, "startTimeUnixNano":"1000000"});
+    span.as_object_mut()
+        .unwrap()
+        .extend(details.as_object().unwrap().clone());
+    let batch = json!({"resourceSpans":[{"scopeSpans":[{"spans":[span]}]}]});
+    let protobuf = serde_json::from_value::<ExportTraceServiceRequest>(batch.clone())
+        .unwrap()
+        .encode_to_vec();
+    let mut previous = None;
+    for (format, bytes) in [(JSON, batch.to_string().into_bytes()), (PROTOBUF, protobuf)] {
+        let collector = Collector::new(Redactor::new(["secret".into()]));
+        let app = collector.dashboard();
+        let response = post_batch(&app, "traces", format, "identity", bytes).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let data = read(&app, "").await;
+        let filters = serde_urlencoded::from_str(&format!("trace_id={TRACE}")).unwrap();
+        let queried = collector.store.query("spans", filters).unwrap();
+        assert_eq!(data["spans"], queried["spans"]);
+        assert!(!data.to_string().contains("secret"));
+        if let Some(other) = previous.replace(data.clone()) {
+            assert_eq!(data, other);
+        }
+    }
+    previous.unwrap()["spans"][0].take()
+}
+
+#[tokio::test]
+async fn span_events_retain_times_and_redacted_details_with_drop_counts() {
+    let span = saved_span(json!({
+        "droppedEventsCount": 3,
+        "events": [
+            {"name":"secret.retry","timeUnixNano":"2500000","droppedAttributesCount":1,
+             "attributes":[{"key":"secret-attempt","value":{"stringValue":"secret 2"}}]},
+            {"name":"ready"},
+            {"name":""}
+        ]
+    }))
+    .await;
+    assert_eq!(
+        span["events"],
+        json!([
+            {"time":2.5,"name":"***.retry","attributes":{"***-attempt":"*** 2"},"droppedAttributesCount":1},
+            {"time":1.0,"name":"ready","attributes":{}}
+        ])
+    );
+    assert_eq!(span["droppedEventsCount"], 4);
+    let span = saved_span(json!({"events":vec![json!({"name":"retry"}); 70]})).await;
+    assert_eq!(span["events"].as_array().unwrap().len(), 64);
+    assert_eq!(span["droppedEventsCount"], 6);
+    let event =
+        json!({"name":"retry","attributes":[{"key":"a","value":{"stringValue":"a".repeat(4096)}}]});
+    let span = saved_span(json!({"events":vec![event; 8]})).await;
+    assert!(span["events"].to_string().len() <= 16384);
+    assert_eq!(span["droppedEventsCount"], 5);
+}
+
 #[tokio::test]
 async fn metrics_are_sorted_and_filtered_and_report_distributions() {
     let app = router(Redactor::default());

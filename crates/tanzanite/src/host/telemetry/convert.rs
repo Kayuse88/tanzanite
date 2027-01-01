@@ -264,6 +264,43 @@ fn log(service: &str, row: LogRecord, mask: &Redactor) -> Record {
     Record { time, value }
 }
 
+// Row limits alone don't bound repeated nested details. Also cap each
+// projected array and include local omissions in the sender's drop count.
+fn bounded_details<T, const MAX_ITEMS: usize, const MAX_BYTES: usize>(
+    record: &mut Value,
+    key: &str,
+    dropped_key: &str,
+    items: Vec<T>,
+    dropped: u32,
+    project: impl Fn(T) -> Option<Value>,
+) {
+    let total = items.len() as u64 + u64::from(dropped);
+    let mut details = Vec::new();
+    let mut bytes = 2; // brackets
+    for item in items.into_iter().filter_map(project).take(MAX_ITEMS) {
+        bytes += item.to_string().len() + usize::from(!details.is_empty());
+        if bytes > MAX_BYTES {
+            break;
+        }
+        details.push(item);
+    }
+    if total > details.len() as u64 {
+        record[dropped_key] = (total - details.len() as u64).into();
+    }
+    if !details.is_empty() {
+        record[key] = Value::Array(details);
+    }
+}
+
+fn detail_attributes(detail: &mut Value, items: &[KeyValue], dropped: u32, mask: &Redactor) {
+    let attrs = attributes(items, mask);
+    let dropped = u64::from(dropped) + (items.len() - attrs.len()) as u64;
+    if dropped > 0 {
+        detail["droppedAttributesCount"] = dropped.into();
+    }
+    detail["attributes"] = Value::Object(attrs);
+}
+
 fn span(service: &str, row: Span, mask: &Redactor) -> Result<Record, StatusCode> {
     let trace = id(&row.trace_id, 16).ok_or(StatusCode::BAD_REQUEST)?;
     let span = id(&row.span_id, 8).ok_or(StatusCode::BAD_REQUEST)?;
@@ -293,6 +330,33 @@ fn span(service: &str, row: Span, mask: &Redactor) -> Result<Record, StatusCode>
     if let Some(parent) = id(&row.parent_span_id, 8) {
         value["parentSpanId"] = parent.into();
     }
+    bounded_details::<_, 64, 16384>(
+        &mut value,
+        "events",
+        "droppedEventsCount",
+        row.events,
+        row.dropped_events_count,
+        |event| {
+            if event.name.is_empty() {
+                return None;
+            }
+            let timestamp = if event.time_unix_nano == 0 {
+                time
+            } else {
+                milliseconds(event.time_unix_nano)
+            };
+            let mut detail = json!({
+                "time": timestamp, "name": text(&mask.redact(&event.name), 512)
+            });
+            detail_attributes(
+                &mut detail,
+                &event.attributes,
+                event.dropped_attributes_count,
+                mask,
+            );
+            Some(detail)
+        },
+    );
     Ok(Record { time, value })
 }
 

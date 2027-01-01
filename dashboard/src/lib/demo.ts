@@ -132,6 +132,11 @@ export function demoTelemetry(now: number, minutes: number): Telemetry {
           start: time + 2,
           duration: duration * 0.82,
           error,
+          events: error
+            ? [{ time: time + duration * 0.6, name: 'exception', attributes: { 'exception.type': 'TimeoutError' } }]
+            : j === 2
+              ? [{ time: time + duration * 0.3, name: 'cache.miss', attributes: { attempt: '2' } }]
+              : undefined,
           attributes: { 'http.response.status_code': status, 'server.port': auth ? '3001' : '8080' }
         },
         {

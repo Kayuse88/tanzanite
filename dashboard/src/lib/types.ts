@@ -49,6 +49,12 @@ export interface LogRecord {
   traceId?: string;
   spanId?: string;
 }
+export interface SpanEvent {
+  time: number;
+  name: string;
+  attributes: Attributes;
+  droppedAttributesCount?: number;
+}
 export interface Span {
   traceId: string;
   spanId: string;
@@ -59,6 +65,8 @@ export interface Span {
   duration: number;
   error: boolean;
   attributes: Attributes;
+  events?: SpanEvent[];
+  droppedEventsCount?: number;
 }
 export interface Metric {
   service: string;

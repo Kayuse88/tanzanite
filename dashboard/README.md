@@ -38,6 +38,10 @@ The receiver accepts OTLP/HTTP JSON or Protobuf with optional gzip at `/v1/logs`
 
 The Metrics page shows a histogram’s latest distribution on the count chart, alongside the count and mean time series. Each distribution supports up to 512 buckets. An export can contain at most 32,768 buckets in total. The Host keeps up to 2,000 records per signal per run in SQLite and evicts older metrics as needed to keep at most 32,768 buckets. The live dashboard shows up to an hour of data, including services that use custom names. Resource-specific filters match the resource name against `service.name`. Missing spans or evicted records can affect trace summaries.
 
+### Inspect span events
+
+Open **Traces**, choose a trace and select a span in the waterfall to inspect timestamped events and their attributes. The Host retains up to 64 events and 16 KiB of event data per span. The optional `droppedEventsCount` includes omissions by the exporter and the Host. Use `tanzanite otel spans --trace-id <id> --json` for the same details in live or saved runs.
+
 ## Develop the UI
 
 Use Node.js 22.18+ on the 22.x line or Node.js 24+ and npm. Run these commands in `dashboard/`.

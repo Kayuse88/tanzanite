@@ -56,9 +56,7 @@
         (!service || t.spans.some((s) => s.service === service)) &&
         (!search ||
           t.id.includes(search) ||
-          t.spans.some((s) =>
-            (s.service + ' ' + s.name + ' ' + JSON.stringify(s.attributes)).toLowerCase().includes(search)
-          ))
+          t.spans.some((s) => JSON.stringify(s).toLowerCase().includes(search)))
     );
     if (mode === 'slow') items.sort((a, b) => b.duration - a.duration);
     return items;
@@ -265,16 +263,28 @@
           class:selected={selectedSpan?.spanId === span.spanId}
           onclick={() => (selectedSpan = span)}
         >
-          <strong>{span.service}</strong><code>{span.name}</code><small
-            >{formatNumber(span.duration)} ms</small
-          >
-          <span class="track"
-            ><i
+          <strong>{span.service}</strong><code>{span.name}</code>
+          <small>
+            {#if span.events?.length}
+              {span.events.length} {span.events.length === 1 ? 'event' : 'events'} ·
+            {/if}
+            {formatNumber(span.duration)} ms
+          </small>
+          <span class="track">
+            <i
               class:bad={span.error}
               style:margin-left={((span.start - detail.start) / Math.max(0.001, detail.duration)) * 100 + '%'}
               style:width={(span.duration / Math.max(0.001, detail.duration)) * 100 + '%'}
-            ></i></span
-          >
+            ></i>
+            {#each span.events ?? [] as event}
+              {@const offset = ((event.time - detail.start) / Math.max(0.001, detail.duration)) * 100}
+              <span
+                class="marker"
+                title={formatTime(event.time, true) + ' · ' + event.name}
+                style:left={Math.max(0, Math.min(100, offset)) + '%'}
+              ></span>
+            {/each}
+          </span>
         </button>
       {/each}
       {#if selectedSpan}
@@ -286,6 +296,26 @@
           {#each Object.entries(selectedSpan.attributes) as [key, value]}<dt>{key}</dt>
             <dd><code>{value}</code></dd>{/each}
         </dl>
+        {#if selectedSpan.events?.length || selectedSpan.droppedEventsCount}
+          <h3>Span events · {selectedSpan.events?.length ?? 0}</h3>
+          {#each selectedSpan.events ?? [] as event}
+            {@const offset = event.time - selectedSpan.start}
+            <div class="event">
+              <code>{formatTime(event.time, true)}</code>
+              <strong>{event.name}</strong>
+              <small>{offset >= 0 ? '+' : ''}{formatNumber(offset)} ms</small>
+            </div>
+            {#if Object.keys(event.attributes).length}
+              <dl>
+                {#each Object.entries(event.attributes) as [key, value]}
+                  <dt>{key}</dt><dd><code>{value}</code></dd>
+                {/each}
+              </dl>
+            {/if}
+            {#if event.droppedAttributesCount}<p>Dropped attributes · {event.droppedAttributesCount}</p>{/if}
+          {/each}
+          {#if selectedSpan.droppedEventsCount}<p>Dropped events · {selectedSpan.droppedEventsCount}</p>{/if}
+        {/if}
       {/if}
       <h3>Related logs</h3>
       <button class="link" onclick={() => navigate('Structured logs', '', trace)}
@@ -382,13 +412,36 @@
   .span.selected {
     background: var(--hover);
   }
-  .span small {
+  .span small,
+  .event small {
     color: var(--muted);
     margin-left: auto;
   }
   .span .track {
+    position: relative;
     width: 100%;
     height: 8px;
+  }
+  .marker {
+    position: absolute;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 9px;
+    height: 9px;
+    border: 1px solid var(--ink);
+    border-radius: 50%;
+    background: var(--amber);
+  }
+  .event {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 10px 0;
+    overflow-wrap: anywhere;
+  }
+  .event code {
+    color: var(--amber);
   }
   pre {
     white-space: pre-wrap;
