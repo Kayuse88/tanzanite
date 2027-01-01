@@ -11,6 +11,8 @@ Run from the project root. In a workspace with several Hosts, pass `--manifest-p
 
 Use `tanzanite sessions --json` to find active runs in this Cargo workspace. Reuse the requested session. When several sessions match, identify the intended run before changing anything. Pass its `run_id` as `--run <id>` on subsequent commands.
 
+For a previous run, use `tanzanite history --json` with the same Host manifest. The `runs` array lists the newest recordings first. Use the recorded `run_id` with `ps`, `logs` and `otel` to read the snapshot after shutdown. In a saved run, `--since` counts back from the run's end. Treat historical addresses and process IDs as stale. Following logs and changing resources require a live session.
+
 When asked to start a new session, use `tanzanite run --detach --no-dashboard --json` and record the returned `run_id`. Replace `--no-dashboard` with `--open` when asked to open the dashboard. Use the project default unless a runtime is requested. Select the built-in runtime with `--runtime rust` or Microsoft DCP with `--runtime microsoft`. To diagnose prerequisites use `tanzanite doctor --json`. For a foreground run, `run --json` streams events until exit.
 
 ## Local secrets

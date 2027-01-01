@@ -4,42 +4,60 @@ use anyhow::Result;
 use serde_json::json;
 use tokio::io::AsyncWriteExt;
 
-use crate::output;
+use crate::{history::Reader, output};
 
 pub async fn print(
-    response: reqwest::Response,
-    run_id: &str,
+    reader: &Reader,
     resource: &str,
     source: &str,
     follow: bool,
     tail: Option<usize>,
     json: bool,
 ) -> Result<()> {
-    if !json && tail.is_none() {
-        return allow_closed_pipe(stream_bytes(response).await);
-    }
-
     let metadata = || {
         json!({
-            "ok": true, "command": "logs", "run_id": run_id,
+            "ok": true, "command": "logs", "run_id": reader.id(),
             "resource": resource, "source": source,
         })
     };
-    if follow {
-        let result = read_lines(response, |line| {
-            let mut event = metadata();
-            event["line"] = text(&line).into();
-            output::emit(event)
-        })
-        .await;
-        return allow_closed_pipe(result);
-    }
     let mut lines = VecDeque::new();
-    read_lines(response, |line| {
-        retain(&mut lines, tail, line);
-        Ok(())
-    })
-    .await?;
+    match reader {
+        Reader::Saved(_) if follow => {
+            return Err(output::error(
+                "invalid_arguments",
+                "--follow requires a live Host session",
+            ));
+        }
+        Reader::Saved(run) => {
+            let saved = run.logs(resource, source)?;
+            if !json && tail.is_none() {
+                return allow_closed_pipe(write_tail(VecDeque::from([saved.into_bytes()])).await);
+            }
+            for line in saved.split_inclusive('\n') {
+                retain(&mut lines, tail, line.as_bytes().to_vec());
+            }
+        }
+        Reader::Live(host) => {
+            let response = host.logs(resource, follow, source).await?;
+            if !json && tail.is_none() {
+                return allow_closed_pipe(stream_bytes(response).await);
+            }
+            if follow {
+                let result = read_lines(response, |line| {
+                    let mut event = metadata();
+                    event["line"] = text(&line).into();
+                    output::emit(event)
+                })
+                .await;
+                return allow_closed_pipe(result);
+            }
+            read_lines(response, |line| {
+                retain(&mut lines, tail, line);
+                Ok(())
+            })
+            .await?;
+        }
+    }
     if json {
         let mut snapshot = metadata();
         snapshot["lines"] = lines.into_iter().map(|line| text(&line)).collect();

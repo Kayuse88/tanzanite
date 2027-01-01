@@ -162,6 +162,17 @@ All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--s
 
 ### Run history
 
+Use `tanzanite history` in the Host project, or pass `--manifest-path path/to/host/Cargo.toml`. Copy a run ID from the list to inspect it even after the Host stops. No dashboard or running application is required.
+
+```sh
+tanzanite history --json
+tanzanite ps --run "$id"
+tanzanite logs api --run "$id" --source stderr --tail 50
+tanzanite otel traces --run "$id" --since 10m --errors-only --json
+```
+
+For a historical run, `--since` counts back from the end of that run. Saved records support the same filters as live sessions. Without `--run`, commands continue to select live sessions only. Resource control, stdin and `logs --follow` require a live session. Use `tanzanite sessions` to find active Hosts.
+
 By default the Host records runs even with `--no-dashboard`. Each canonical Host package directory has its own history in `TANZANITE_DATA_DIR/runs/<host-id>/<run-id>/run.sqlite3`. The Host keeps the latest ten finished runs, including failures. Cleanup skips active sessions and open recordings. An interrupted run retains the last committed telemetry and resource snapshot. Its approximate end time comes from the database modification time.
 
 The snapshot records the last observed resource state before teardown. It omits resource actions, interactive input, credentials, process arguments and environment variables. At shutdown the Host also captures up to 1 MiB per instance for each of stdout and stderr from the latest launch. Console capture is best effort and may be incomplete if the runtime exits abruptly or its streams time out.

@@ -74,6 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .is_client_error());
     }
     println!("console only");
+    eprintln!("private {}", env::var("INJECTED")?);
     let ready = TcpListener::bind((Ipv4Addr::LOCALHOST, env::var("PORT")?.parse::<u16>()?))?;
     loop {
         ready.accept()?;

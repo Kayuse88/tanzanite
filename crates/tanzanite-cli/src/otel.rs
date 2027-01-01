@@ -1,4 +1,4 @@
-//! Read a bounded snapshot from the authenticated Host. The command never
+//! Read a bounded snapshot from the authenticated Host or a saved run. The command never
 //! needs a dashboard URL, browser token or direct access to the OTLP listener.
 use std::{
     io::{self, Write},
@@ -6,20 +6,20 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
-use crate::{current_session, output};
+use crate::{history::Reader, output};
 
 #[derive(Args)]
 pub struct Options {
     #[command(subcommand)]
     signal: Signal,
-    /// Select a specific run ID
+    /// Select an active session or a recorded run from 'tanzanite history'
     #[arg(long, global = true)]
     run: Option<String>,
-    /// Return records from the last 30s, 10m, 1h, etc.
+    /// Return the last 30s, 10m, 1h, etc. relative to now or the recorded run's end
     #[arg(long, global = true, value_parser = duration, value_name = "DURATION")]
     since: Option<Duration>,
     /// Latest 1–2000 results, oldest first. Defaults to 100 (2000 for spans by trace ID).
@@ -149,12 +149,24 @@ impl Options {
 }
 
 pub async fn execute(manifest: Option<&Path>, options: Options, json: bool) -> Result<i32> {
-    let host = current_session(manifest, options.run.as_deref()).await?;
-    let (signal, params) = options.query(SystemTime::now().duration_since(UNIX_EPOCH)?);
-    let rows = host.telemetry(signal, &params).await?;
+    let reader = Reader::select(manifest, options.run.as_deref()).await?;
+    let end = match &reader {
+        Reader::Live(_) => SystemTime::now().duration_since(UNIX_EPOCH)?,
+        Reader::Saved(run) => {
+            Duration::from_millis(run.info.ended_at.unwrap_or(run.info.started_at))
+        }
+    };
+    let (signal, params) = options.query(end);
+    let mut snapshot = match &reader {
+        Reader::Live(host) => host.telemetry(signal, &params).await?,
+        Reader::Saved(run) => run.query(signal, &params)?,
+    };
+    let Some(Value::Array(rows)) = snapshot.as_object_mut().and_then(|s| s.remove(signal)) else {
+        bail!("expected an array of {signal} in the telemetry response");
+    };
     if json {
         let mut result = json!({
-            "ok": true, "command": format!("otel {signal}"), "run_id": host.descriptor.run_id
+            "ok": true, "command": format!("otel {signal}"), "run_id": reader.id()
         });
         result[signal] = Value::Array(rows);
         output::emit(result)?;

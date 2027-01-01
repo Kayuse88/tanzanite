@@ -46,6 +46,12 @@ trap '"$cli" shutdown --run "$id" --json' EXIT
 
 A detached Host runs independently of the CLI. Keep its ID for subsequent commands. `stop web` stops one service. `shutdown --run <id>` stops the whole Host and waits up to 60 seconds for the session to disappear. A timeout means shutdown is unconfirmed. Check the session before retrying. A shell or CI runner that kills all child processes on exit can also end a detached Host.
 
+## Inspect an earlier run
+
+Use `tanzanite history --manifest-path "$manifest" --json` for the selected Host. The `runs` array is newest first. Each entry includes `run_id`, `runtime`, `state`, `started_at` and `ended_at` in Unix milliseconds. A running session has no end time. An interrupted run uses the database modification time as an estimate.
+
+Pass the same manifest and an explicit `--run "$id"` to `ps`, `logs` or any `otel` query. For a recorded run, `--since 10m` selects its final ten minutes. Saved addresses represent a past snapshot. Follow mode and control commands require a live Host.
+
 ## Inspect an instrumented service
 
 Use the Host session ID even when the dashboard is disabled. Select by the exported `service.name` or omit it to include all services. For example, to investigate a failed request in `api`, find its trace ID and use it to correlate spans and structured logs.

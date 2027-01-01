@@ -6,7 +6,9 @@ use serde_json::Value;
 
 fn cli(runtime: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tanzanite"));
-    cmd.env("TANZANITE_RUNTIME_DIR", runtime).arg("--json");
+    cmd.env("TANZANITE_RUNTIME_DIR", runtime)
+        .env("TANZANITE_DATA_DIR", runtime.join("data"))
+        .arg("--json");
     cmd
 }
 
@@ -54,6 +56,37 @@ fn json_failures_are_parseable_without_echoing_interactive_input() -> Result<()>
     }
     let empty = invoke(cli(&runtime).args(["sessions", "--all"]), 0)?;
     ensure!(empty["sessions"].as_array().unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn history_selects_a_host_without_building_or_starting_it() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let runtime = temp.path().join("runtime");
+    let host = temp.path().join("host");
+    fs::create_dir_all(host.join("src"))?;
+    fs::write(
+        host.join("Cargo.toml"),
+        "[package]\nname = 'host'\nversion = '0.0.0'\nedition = '2021'\n",
+    )?;
+    fs::write(
+        host.join("src/main.rs"),
+        "compile_error!(\"must not build\");",
+    )?;
+    let result = invoke(cli(&runtime).current_dir(temp.path()).arg("history"), 0)?;
+    ensure!(result == serde_json::json!({"ok":true,"command":"history","runs":[]}));
+    let missing = invoke(
+        cli(&runtime)
+            .args([
+                "ps",
+                "--run",
+                "aaaaaaaa-bbbb-cccc-dddd-0123456789ab",
+                "--manifest-path",
+            ])
+            .arg(host.join("Cargo.toml")),
+        1,
+    )?;
+    ensure!(missing["error"]["code"] == "no_session");
     Ok(())
 }
 

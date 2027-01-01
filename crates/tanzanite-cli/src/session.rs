@@ -166,7 +166,7 @@ async fn checked(response: Response) -> Result<Response> {
     Ok(response)
 }
 
-fn resource_table(resources: &[ResourceStatus]) -> String {
+pub fn resource_table(resources: &[ResourceStatus]) -> String {
     let show_health = resources.iter().any(|row| row.health.is_some());
     let mut lines = vec![format!(
         "{:<20} {:<12} {:<14} {:>7}  ENDPOINTS",
@@ -276,7 +276,7 @@ impl ActiveSession {
         &self,
         signal: &str,
         filters: &[(&str, String)],
-    ) -> Result<Vec<serde_json::Value>> {
+    ) -> Result<serde_json::Value> {
         let response = self
             .client
             .get(host_url(self.descriptor.address, &["otel", signal])?)
@@ -292,15 +292,11 @@ impl ActiveSession {
                 "This Host does not support telemetry queries. Rebuild and restart it with a newer Tanzanite SDK.",
             ));
         }
-        let mut snapshot: serde_json::Map<String, serde_json::Value> = checked(response)
+        checked(response)
             .await?
             .json()
             .await
-            .context("invalid Host telemetry response")?;
-        match snapshot.remove(signal) {
-            Some(serde_json::Value::Array(rows)) => Ok(rows),
-            _ => bail!("expected an array of {signal} from the Host"),
-        }
+            .context("invalid Host telemetry response")
     }
 
     pub fn summary(&self) -> serde_json::Value {

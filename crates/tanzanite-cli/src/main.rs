@@ -1,5 +1,6 @@
 mod bundle;
 mod dap;
+mod history;
 mod logs;
 mod otel;
 mod output;
@@ -108,7 +109,7 @@ enum Action {
     Dap(dap::Options),
     /// Show resource state, process IDs and allocated endpoints
     Ps {
-        /// Select a specific run ID
+        /// Select an active session or a recorded snapshot from 'tanzanite history'
         #[arg(long)]
         run: Option<String>,
     },
@@ -118,6 +119,11 @@ enum Action {
         #[arg(long, conflicts_with = "manifest_path")]
         all: bool,
     },
+    /// List this Host's recorded runs, newest first
+    ///
+    /// Use --run <ID> with ps, logs or otel to inspect a past run. Select the
+    /// same Host manifest used at launch. JSON timestamps are Unix milliseconds.
+    History,
     /// Wait for a local service to reach a state
     Wait {
         #[command(flatten)]
@@ -135,11 +141,11 @@ enum Action {
         #[arg(long)]
         run: String,
     },
-    /// Read a resource's console output
+    /// Read a resource's console output from a live or recorded run
     Logs {
         #[command(flatten)]
         target: ResourceTarget,
-        /// Continue streaming new output
+        /// Continue streaming new output (live sessions only)
         #[arg(short, long)]
         follow: bool,
         /// Return only the last N lines of a log snapshot
@@ -149,7 +155,7 @@ enum Action {
         #[arg(long, value_enum, default_value = "stdout")]
         source: Source,
     },
-    /// Query structured logs, traces, spans and metrics collected by a Host
+    /// Query structured logs, traces, spans and metrics from a live or recorded run
     Otel(otel::Options),
     /// Start a stopped service in a running Host
     ///
@@ -278,6 +284,7 @@ async fn execute(cli: Cli) -> Result<i32> {
         Action::Skill(options) => skill::execute(options, json),
         Action::Secret(options) => secret::execute(manifest, options, json).await,
         Action::Otel(options) => otel::execute(manifest, options, json).await,
+        Action::History => history::list(manifest, json).await,
         Action::Sessions { all } => {
             let workspace = if all {
                 None
@@ -307,12 +314,9 @@ async fn execute(cli: Cli) -> Result<i32> {
             Ok(0)
         }
         Action::Ps { run } => {
-            let session = current_session(manifest, run.as_deref()).await?;
-            if json {
-                session.print_json()?;
-            } else {
-                session.print_resources();
-            }
+            history::Reader::select(manifest, run.as_deref())
+                .await?
+                .ps(json)?;
             Ok(0)
         }
         Action::New { path, options } => {
@@ -378,22 +382,12 @@ async fn execute(cli: Cli) -> Result<i32> {
             tail,
             source,
         } => {
-            let session = current_session(manifest, target.run.as_deref()).await?;
+            let reader = history::Reader::select(manifest, target.run.as_deref()).await?;
             let source = match source {
                 Source::Stdout => "stdout",
                 Source::Stderr => "stderr",
             };
-            let response = session.logs(&target.resource, follow, source).await?;
-            logs::print(
-                response,
-                &session.descriptor.run_id,
-                &target.resource,
-                source,
-                follow,
-                tail,
-                json,
-            )
-            .await?;
+            logs::print(&reader, &target.resource, source, follow, tail, json).await?;
             Ok(0)
         }
         Action::Start(target) => control(manifest, target, "start", json).await,
