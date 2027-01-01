@@ -245,12 +245,21 @@ export function demoTelemetry(now: number, minutes: number): Telemetry {
         return { lower, upper, count };
       });
       const metric = { service: 'api-service', time: start, attributes: {} };
+      const sample = x % 8 === 0 ? data.spans.findLast((s) => s.service === metric.service) : undefined;
       data.metrics.push(
         {
           ...metric,
           name: 'http.server.request.duration.count',
           value: durations.length,
           unit: '1',
+          exemplars: sample ? [{
+            time: sample.start + sample.duration,
+            value: sample.duration,
+            unit: 'ms',
+            traceId: sample.traceId,
+            spanId: sample.spanId,
+            attributes: { 'http.route': sample.name }
+          }] : undefined,
           distribution: { unit: 'ms', buckets }
         },
         {

@@ -78,12 +78,23 @@ export interface Span {
   links?: SpanLink[];
   droppedLinksCount?: number;
 }
+export interface Exemplar {
+  time: number;
+  value: number;
+  unit: string;
+  traceId?: string;
+  spanId?: string;
+  attributes: Attributes;
+  droppedAttributesCount?: number;
+}
 export interface Metric {
   service: string;
   name: string;
   unit: string;
   time: number;
   value: number;
+  exemplars?: Exemplar[];
+  droppedExemplarsCount?: number;
   distribution?: {
     unit: string;
     buckets: { lower: number | null; upper: number | null; count: number }[];

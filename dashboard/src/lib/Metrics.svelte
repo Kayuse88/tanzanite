@@ -1,17 +1,42 @@
 <script lang="ts">
   import Chart from './Chart.svelte';
-  import { formatNumber, formatTime } from './model';
+  import Modal from './Modal.svelte';
+  import { formatNumber, formatTime, type Navigate, type Trace } from './model';
   import type { Metric } from './types';
   let {
     metrics,
+    traces,
+    navigate,
     service,
     search,
     start,
     end,
     reset
-  }: { metrics: Metric[]; service: string; search: string; start: number; end: number; reset: () => void } =
-    $props();
+  }: {
+    metrics: Metric[];
+    traces: Trace[];
+    navigate: Navigate;
+    service: string;
+    search: string;
+    start: number;
+    end: number;
+    reset: () => void;
+  } = $props();
   let limit = $state(20);
+  let samples = $state.raw<Metric[]>([]);
+  let selected = $state.raw<Metric>();
+  function hasSamples(m: Metric) {
+    return !!(m.exemplars?.length || m.droppedExemplarsCount);
+  }
+  function inspect(group: Metric[], point?: Metric) {
+    // Freeze the available points while the live dashboard continues to poll.
+    samples = group.filter(hasSamples).reverse();
+    selected = point ?? samples[0];
+  }
+  function close() {
+    samples = [];
+    selected = undefined;
+  }
   let series = $derived.by(() => {
     const groups = new Map<string, Metric[]>();
     for (const metric of metrics) {
@@ -47,8 +72,25 @@
           label={latest.name}
           unit={latest.unit}
           height={128}
-        />
+        >
+          {#snippet marker(j, left, top)}
+            {#if hasSamples(group[j])}
+              {@const label = 'View exemplars at ' + formatTime(group[j].time, true)}
+              <button
+                class="marker"
+                title={label}
+                aria-label={label}
+                style:left={left + '%'}
+                style:top={top + 'px'}
+                onclick={() => inspect(group, group[j])}
+              ></button>
+            {/if}
+          {/snippet}
+        </Chart>
         <div class="axis"><span>{formatTime(start)}</span><span>{formatTime(end)}</span></div>
+        {#if group.some(hasSamples)}
+          <button class="link samples" onclick={() => inspect(group)}>View exemplars</button>
+        {/if}
         {#if latest.distribution}
           {@const dist = latest.distribution}
           {@const max = Math.max(1, ...dist.buckets.map((b) => b.count))}
@@ -84,7 +126,88 @@
   <div class="empty">No matching metrics. <button class="link" onclick={reset}>Clear filters</button></div>
 {/if}
 
+{#if selected}
+  <Modal title="Metric exemplars" drawer {close}>
+    <strong>{selected.name}</strong>
+    <p>{selected.service}</p>
+    <select aria-label="Metric data point" bind:value={selected}>
+      {#each samples as point}
+        <option value={point}>{formatTime(point.time, true)} · {formatNumber(point.value)} {point.unit}</option>
+      {/each}
+    </select>
+    {#if selected.droppedExemplarsCount}
+      <p>{selected.droppedExemplarsCount} exemplars omitted</p>
+    {/if}
+    {#each selected.exemplars ?? [] as sample}
+      {@const trace = sample.traceId && traces.find((t) => t.id === sample.traceId)}
+      <section>
+        <div class="section-line">
+          <strong>{formatNumber(sample.value)} {sample.unit}</strong>
+          <code>{formatTime(sample.time, true)}</code>
+        </div>
+        {#if sample.traceId || sample.spanId || Object.keys(sample.attributes).length}
+          <dl>
+            {#if sample.traceId}
+              <dt>Trace ID</dt>
+              <dd><code>{sample.traceId}</code></dd>
+            {/if}
+            {#if sample.spanId}
+              <dt>Span ID</dt>
+              <dd><code>{sample.spanId}</code></dd>
+            {/if}
+            {#each Object.entries(sample.attributes) as [key, value]}
+              <dt>{key}</dt>
+              <dd><code>{value}</code></dd>
+            {/each}
+          </dl>
+        {/if}
+        {#if sample.droppedAttributesCount}<p>Dropped attributes · {sample.droppedAttributesCount}</p>{/if}
+        {#if trace}
+          {@const span = trace.spans.find((s) => s.spanId === sample.spanId)}
+          <button class="link" onclick={() => navigate('Traces', '', trace.id, span?.spanId)}>
+            {span ? 'Open span' : 'Open trace'} · {span?.name ?? trace.name}
+          </button>
+        {:else if sample.traceId}
+          <p>Trace unavailable in this time range.</p>
+        {/if}
+      </section>
+    {/each}
+  </Modal>
+{/if}
+
 <style>
+  .marker {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+  }
+  .marker::before {
+    content: '';
+    display: block;
+    width: 8px;
+    height: 8px;
+    margin: auto;
+    background: var(--amber);
+    box-shadow: 0 0 0 2px var(--surface);
+    border-radius: 50%;
+  }
+  .marker:hover::before, .marker:focus-visible::before {
+    transform: scale(1.4);
+  }
+  .samples {
+    margin-top: 10px;
+  }
+  section {
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+  strong, .link, select {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
   .histogram {
     max-height: 215px;
     overflow: auto;

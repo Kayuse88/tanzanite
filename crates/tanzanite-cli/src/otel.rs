@@ -228,7 +228,7 @@ fn line(signal: &str, row: &Value) -> String {
             format!("{status}  {duration:.3}ms  {name}  trace={trace}  {detail}")
         }
     };
-    for field in ["events", "links"] {
+    for field in ["events", "links", "exemplars"] {
         if let Some(items) = row[field].as_array() {
             detail.push_str(&format!("  {field}={}", items.len()));
         }

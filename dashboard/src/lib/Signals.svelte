@@ -162,7 +162,7 @@
   </div>
 {/if}
 {#if view === 'Metrics' && records.length}
-  <Metrics metrics={data.metrics} {service} {search} {start} {end} {reset} />
+  <Metrics metrics={data.metrics} {traces} {navigate} {service} {search} {start} {end} {reset} />
 {:else if !visible}
   <div class="empty">
     {#if !records.length}

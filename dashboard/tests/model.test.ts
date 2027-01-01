@@ -193,11 +193,18 @@ test('demo distributions count the same requests as the API spans', () => {
   const data = demoTelemetry(1800000, 5);
   const counts = data.metrics.filter((m) => m.distribution);
   assert.ok(counts.length > 0);
+  assert.ok(counts.some((point) => point.exemplars?.length));
   for (const point of counts) {
     const calls = data.spans.filter(
       (span) => span.service === point.service && span.start >= point.time && span.start < point.time + 15000
     );
     assert.equal(point.value, calls.length);
+    for (const sample of point.exemplars ?? []) {
+      const span = calls.find((s) => s.traceId === sample.traceId && s.spanId === sample.spanId);
+      assert.ok(span);
+      assert.equal(sample.value, span.duration);
+      assert.equal(sample.unit, point.distribution!.unit);
+    }
     const buckets = point.distribution!.buckets;
     assert.equal(buckets.reduce((sum, b) => sum + b.count, 0), calls.length);
     for (const b of buckets) {

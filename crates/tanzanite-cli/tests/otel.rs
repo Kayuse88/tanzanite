@@ -88,6 +88,9 @@ async fn otel_queries_are_independent_of_the_dashboard() -> Result<()> {
         ensure!(link["traceId"] == TRACE && link["spanId"] == "1111111111111111");
         let metrics = query(&["otel", "metrics", "api", "--name", "jobs"]).await?;
         ensure!(metrics["metrics"][0]["value"].as_f64() == Some(9.0));
+        let sample = &metrics["metrics"][0]["exemplars"][0];
+        ensure!(sample["traceId"] == TRACE && sample["spanId"] == "2222222222222222");
+        ensure!(sample["attributes"]["queue"] == "***");
         Ok(())
     };
     let check = async {

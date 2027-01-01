@@ -12,7 +12,10 @@ use opentelemetry_proto::tonic::{
     },
     common::v1::{any_value::Value as Any, AnyValue, KeyValue},
     logs::v1::LogRecord,
-    metrics::v1::{metric::Data, number_data_point::Value as Number, Gauge, Metric, Sum},
+    metrics::v1::{
+        exemplar::Value as Sample, metric::Data, number_data_point::Value as Number, Exemplar,
+        Gauge, Metric, Sum,
+    },
     resource::v1::Resource,
     trace::v1::{status::StatusCode as SpanStatus, Span},
 };
@@ -386,6 +389,28 @@ fn span(service: &str, row: Span, mask: &Redactor) -> Result<Record, StatusCode>
     Ok(Record { time, value })
 }
 
+fn exemplar(sample: Exemplar, time: f64, unit: &str, mask: &Redactor) -> Option<Value> {
+    let value = match sample.value? {
+        Sample::AsDouble(n) if n.is_finite() => json!(n),
+        Sample::AsInt(n) => json!(n),
+        _ => return None,
+    };
+    let time = if sample.time_unix_nano == 0 {
+        time
+    } else {
+        milliseconds(sample.time_unix_nano)
+    };
+    let mut detail = json!({"time":time, "value":value, "unit":unit});
+    detail_attributes(&mut detail, &sample.filtered_attributes, 0, mask);
+    if let Some(trace) = id(&sample.trace_id, 16) {
+        detail["traceId"] = trace.into();
+    }
+    if let Some(span) = id(&sample.span_id, 8) {
+        detail["spanId"] = span.into();
+    }
+    Some(detail)
+}
+
 fn metrics(
     service: &str,
     metric: Metric,
@@ -400,51 +425,69 @@ fn metrics(
     let mut point = |time: f64,
                      attrs: &[KeyValue],
                      name: &str,
-                     unit: &str,
+                     series_unit: &str,
                      value: f64,
-                     buckets: Option<Value>| {
+                     buckets: Option<Value>,
+                     exemplars: Vec<Exemplar>| {
         if !value.is_finite() {
             return Ok(());
         }
         let mut value = json!({
-            "service": service, "time": time, "name": name, "unit": unit,
+            "service": service, "time": time, "name": name, "unit": series_unit,
             "value": value, "attributes": attributes(attrs, mask)
         });
         if let Some(buckets) = buckets {
             value["distribution"] = buckets;
         }
+        // Histogram samples keep the original instrument's unit and live on
+        // the count point next to the buckets, never on the derived mean.
+        bounded_details::<_, 16, 8192>(
+            &mut value,
+            "exemplars",
+            "droppedExemplarsCount",
+            exemplars,
+            0,
+            |sample| exemplar(sample, time, unit, mask),
+        );
         push(out, Record { time, value })
     };
-    let mut distribution =
-        |ts, attrs: &[KeyValue], flags: u32, count: u64, sum: Option<f64>, buckets: Vec<Value>| {
-            if flags & 1 != 0 {
-                return Ok(());
-            }
-            *remaining_buckets = remaining_buckets
-                .checked_sub(buckets.len())
-                .ok_or(StatusCode::PAYLOAD_TOO_LARGE)?;
-            let time = milliseconds(ts);
-            let data = (!buckets.is_empty()).then(|| json!({"unit":unit,"buckets":buckets}));
+    let mut distribution = |ts,
+                            attrs: &[KeyValue],
+                            flags: u32,
+                            count: u64,
+                            sum: Option<f64>,
+                            buckets: Vec<Value>,
+                            exemplars| {
+        if flags & 1 != 0 {
+            return Ok(());
+        }
+        *remaining_buckets = remaining_buckets
+            .checked_sub(buckets.len())
+            .ok_or(StatusCode::PAYLOAD_TOO_LARGE)?;
+        let time = milliseconds(ts);
+        let data = (!buckets.is_empty()).then(|| json!({"unit":unit,"buckets":buckets}));
+        point(
+            time,
+            attrs,
+            &format!("{name}.count"),
+            "1",
+            count as f64,
+            data,
+            exemplars,
+        )?;
+        if let Some(sum) = sum.filter(|_| count != 0) {
             point(
                 time,
                 attrs,
-                &format!("{name}.count"),
-                "1",
-                count as f64,
-                data,
+                &format!("{name}.mean"),
+                unit,
+                sum / count as f64,
+                None,
+                Vec::new(),
             )?;
-            if let Some(sum) = sum.filter(|_| count != 0) {
-                point(
-                    time,
-                    attrs,
-                    &format!("{name}.mean"),
-                    unit,
-                    sum / count as f64,
-                    None,
-                )?;
-            }
-            Ok::<_, StatusCode>(())
-        };
+        }
+        Ok::<_, StatusCode>(())
+    };
     match metric.data {
         Some(Data::Gauge(Gauge { data_points }) | Data::Sum(Sum { data_points, .. })) => {
             for p in data_points {
@@ -464,6 +507,7 @@ fn metrics(
                     unit,
                     value,
                     None,
+                    p.exemplars,
                 )?;
             }
         }
@@ -477,6 +521,7 @@ fn metrics(
                     p.count,
                     p.sum,
                     buckets,
+                    p.exemplars,
                 )?;
             }
         }
@@ -490,6 +535,7 @@ fn metrics(
                     p.count,
                     p.sum,
                     buckets,
+                    p.exemplars,
                 )?;
             }
         }
@@ -501,6 +547,7 @@ fn metrics(
                     p.flags,
                     p.count,
                     Some(p.sum),
+                    Vec::new(),
                     Vec::new(),
                 )?;
             }
@@ -582,4 +629,88 @@ fn exponential_buckets(
         return Err(StatusCode::BAD_REQUEST);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod exemplar_tests {
+    use super::*;
+
+    #[test]
+    fn metric_samples_keep_their_own_units_and_trace_context_in_both_formats() {
+        let mut metrics = Vec::new();
+        for kind in ["sum", "gauge", "histogram", "exponentialHistogram"] {
+            let mut point = if matches!(kind, "sum" | "gauge") {
+                json!({"asDouble": 12.5})
+            } else {
+                json!({"count": "2", "sum": 25})
+            };
+            point["timeUnixNano"] = "9000000".into();
+            point["exemplars"] = json!([
+                {"asDouble": 15.5, "timeUnixNano":"8000000",
+                 "traceId":"1234567890ABCDEF1234567890ABCDEF", "spanId":"1234567890ABCDEF",
+                 "filteredAttributes":[{"key":"private-key","value":{"stringValue":"private-value"}}]},
+                {"asInt":"9", "traceId":"00000000000000000000000000000000", "spanId":"1234"}
+            ]);
+            metrics.push(json!({"name":kind,"unit":"ms",(kind):{"dataPoints":[point]}}));
+        }
+        let batch = json!({"resourceMetrics":[{"scopeMetrics":[{"metrics":metrics}]}]});
+        let json = serde_json::to_vec(&batch).unwrap();
+        let proto = serde_json::from_value::<ExportMetricsServiceRequest>(batch)
+            .unwrap()
+            .encode_to_vec();
+        let mask = Redactor::new(["private".to_owned()]);
+        for (binary, body) in [(false, json), (true, proto)] {
+            let records = decode(Signal::Metrics, binary, &body, &mask).unwrap();
+            assert_eq!(records.len(), 6);
+            for index in [0, 1, 2, 4] {
+                let point = &records[index].value;
+                assert_eq!(point["unit"], if index < 2 { "ms" } else { "1" });
+                assert_eq!(
+                    point["exemplars"],
+                    json!([
+                        {"value":15.5, "time":8.0, "unit":"ms",
+                         "traceId":"1234567890abcdef1234567890abcdef", "spanId":"1234567890abcdef",
+                         "attributes":{"***-key":"***-value"}},
+                        {"value":9, "time":9.0, "unit":"ms", "attributes":{}}
+                    ])
+                );
+            }
+            for index in [3, 5] {
+                assert!(records[index].value.get("exemplars").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_or_excess_samples_do_not_drop_the_metric() {
+        use opentelemetry_proto::tonic::metrics::v1::NumberDataPoint;
+        let mut exemplars = vec![
+            Exemplar::default(),
+            Exemplar {
+                value: Some(Sample::AsDouble(f64::NAN)),
+                ..Default::default()
+            },
+        ];
+        exemplars.extend((0..17).map(|n| Exemplar {
+            value: Some(Sample::AsInt(n)),
+            ..Default::default()
+        }));
+        let gauge = Gauge {
+            data_points: vec![NumberDataPoint {
+                value: Some(Number::AsInt(1)),
+                exemplars,
+                ..Default::default()
+            }],
+        };
+        let metric = Metric {
+            data: Some(Data::Gauge(gauge)),
+            ..Default::default()
+        };
+        let mut rows = Vec::new();
+        let mut budget = 0;
+        metrics("api", metric, &mut rows, &Redactor::default(), &mut budget).unwrap();
+        assert_eq!(rows[0].value["value"], 1.0);
+        assert_eq!(rows[0].value["exemplars"].as_array().unwrap().len(), 16);
+        assert_eq!(rows[0].value["droppedExemplarsCount"], 3);
+    }
 }

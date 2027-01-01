@@ -44,6 +44,12 @@ Open **Traces**, choose a trace and select a span in the waterfall to inspect ti
 
 Span links connect related operations, including spans in other traces. Select a linked operation to follow it in the current time range. Each span can retain 64 links up to 16 KiB total. Missing targets may be outside the selected time window, unsampled or already evicted. The JSON output includes link attributes and optional `traceState`, `flags` and `droppedLinksCount` on the span.
 
+### Follow a metric exemplar
+
+When a service exports exemplars, select a chart marker or **View exemplars** in **Metrics**. Choose a data point to see its sample measurements and filtered attributes. Use **Open span** or **Open trace** to inspect a retained request. A sample without a matching trace still shows its value and time.
+
+Gauges, sums, histograms and exponential histograms support up to 16 exemplars and 8 KiB of sample data per point. The Host reports omissions in `droppedExemplarsCount`. For histograms, look on the `.count` series. Exemplars use the original measurement unit.
+
 ## Develop the UI
 
 Use Node.js 22.18+ on the 22.x line or Node.js 24+ and npm. Run these commands in `dashboard/`.

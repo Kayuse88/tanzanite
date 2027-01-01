@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { formatNumber, formatTime } from './model';
   let {
     values,
@@ -8,7 +9,8 @@
     unit = '',
     label,
     height = 65,
-    times
+    times,
+    marker
   }: {
     values: number[];
     color: string;
@@ -18,6 +20,7 @@
     label: string;
     height?: number;
     times?: number[];
+    marker?: Snippet<[index: number, leftPercent: number, topPixels: number]>;
   } = $props();
 
   const uid = $props.id();
@@ -51,7 +54,7 @@
 <div
   class="chart"
   style:height={height + 'px'}
-  role="img"
+  role={marker ? 'group' : 'img'}
   aria-label={label}
   onpointermove={move}
   onpointerleave={() => (hover = null)}
@@ -80,6 +83,13 @@
         <circle cx={points[points.length - 1].x} cy={points[points.length - 1].y} r="3" fill={color} />
       {/if}
     </svg>
+    {#if marker}
+      {#each points as point, i}
+        {#if point.x >= 0 && point.x <= 400}
+          {@render marker(i, point.x / 4, point.y)}
+        {/if}
+      {/each}
+    {/if}
     {#if hover !== null && points[hover]}
       {@const x = points[hover].x / 4}
       <div class="guide" style:left={x + '%'}>

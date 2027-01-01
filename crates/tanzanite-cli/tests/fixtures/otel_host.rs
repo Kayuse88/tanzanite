@@ -60,7 +60,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     ]});
     let metrics = json!({"resourceMetrics":[{
         "resource":resource(&service), "scopeMetrics":[{"metrics":[{
-            "name":"jobs", "gauge":{"dataPoints":[{"asInt":"9"}]}
+            "name":"jobs", "gauge":{"dataPoints":[{"asInt":"9","exemplars":[{
+                "asInt":"9","traceId":trace,"spanId":"2222222222222222","timeUnixNano":start.to_string(),
+                "filteredAttributes":[{"key":"queue","value":{"stringValue":env::var("INJECTED")?}}]
+            }]}]}
         }]}]
     }]});
     let client = reqwest::Client::builder()
