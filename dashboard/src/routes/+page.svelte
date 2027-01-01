@@ -28,6 +28,7 @@
     History,
     LockKeyhole,
     X,
+    FileArchive,
     Download,
     Monitor
   } from '@lucide/svelte';
@@ -47,6 +48,7 @@
   import { exampleSession, demoAction, demoTelemetry } from '$lib/demo';
   import { api, connect, controlResource, loadView } from '$lib/api';
   import RunHistory from '$lib/RunHistory.svelte';
+  import ExportTelemetry from '$lib/ExportTelemetry.svelte';
   import mark from '$lib/mark.svg?inline';
   import Overview from '$lib/Overview.svelte';
   import ResourceIcon from '$lib/ResourceIcon.svelte';
@@ -93,7 +95,7 @@
   let refresh = $state(5);
   let now = $state(0);
   let origin = $state('');
-  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions' | 'history'>('');
+  let modal = $state<'' | 'settings' | 'search' | 'stop' | 'actions' | 'history' | 'export'>('');
   let detail = $state('');
   let completedCommand = $state('');
   let query = $state('');
@@ -566,6 +568,8 @@
   </ResourceDetails>
 {:else if modal === 'history' && live}
   <RunHistory {live} selected={recording} select={selectRun} {close} />
+{:else if modal === 'export' && session}
+  <ExportTelemetry view={{ session, data, start, end }} {close} />
 {:else if modal === 'actions'}
   <Modal title={recording ? 'Run details' : 'Session actions'} {close}>
     {#if session}
@@ -591,6 +595,9 @@
     {#if !recording}<button class="menu-line" onclick={() => (modal = 'settings')}
       ><Radio size={16} />Connect OpenTelemetry</button
     >{/if}
+    <button class="menu-line" onclick={() => (modal = 'export')}>
+      <FileArchive size={16} />Export telemetry…
+    </button>
     <button
       class="menu-line"
       onclick={() => download(JSON.stringify({ session, data }, null, 2), 'tanzanite-snapshot.json')}

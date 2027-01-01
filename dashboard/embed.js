@@ -13,6 +13,7 @@ const licenses = [
   'svelte/LICENSE.md',
   'clsx/license',
   'devalue/LICENSE',
+  'fflate/LICENSE',
   'esm-env/LICENSE'
 ];
 const notices = licenses.map((path) => {

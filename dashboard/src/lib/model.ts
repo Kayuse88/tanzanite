@@ -158,9 +158,10 @@ export function selectTelemetry(data: Telemetry, session: Session | undefined, e
   };
 }
 
-export function download(text: string, name: string) {
+export function download(content: string | Blob, name: string) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  const file = typeof content === 'string' ? new Blob([content], { type: 'text/plain;charset=utf-8' }) : content;
+  link.href = URL.createObjectURL(file);
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);

@@ -18,6 +18,12 @@ Select **Pin run** beside a recording to protect it from automatic cleanup. The 
 
 The **Read-only** view shows saved resource state, captured console output and telemetry. **Entire run** displays all retained records. Shorter time ranges end when the run finished. For interrupted runs the Host estimates that time from the last database write. Endpoint buttons copy the recorded address. Resource commands, input, console streaming and Host shutdown are available only in the live view.
 
+## Share telemetry
+
+Open **Session actions** or **Run details** and choose **Export telemetry**. The ZIP contains a versioned `manifest.json` with the current time window and resource summary, plus one JSON file per selected signal. Choose a service to include only records with that exact `service.name`. Linked spans in other services may then be unavailable. The archive omits the local workspace path, commands, process IDs and raw console output.
+
+Choose **Export current snapshot** for a single JSON file containing the session and all three signals in the current time range. That snapshot includes the workspace path. Review either format for sensitive telemetry before sharing.
+
 ## Inspect a session
 
 - Choose a resource to see its status, endpoints, PID and dependencies. The graph shows readiness and completion waits, endpoint references and services imported with `.reference()` or `.reference_as()`. Drag to pan, use the zoom controls, and select the percentage to fit the graph. **Export Mermaid** downloads the visible topology without paths, arguments or credentials.
