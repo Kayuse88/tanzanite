@@ -48,7 +48,7 @@ pub(crate) async fn start(
 }
 
 async fn run_session(
-    mut app: Application,
+    app: Application,
     parameters: Arc<Parameters>,
     stop: CancellationToken,
     ready: Option<tokio::sync::oneshot::Sender<Api>>,
@@ -67,6 +67,44 @@ async fn run_session(
         .canonicalize()
         .context("resolve Host directory")?;
     let workspace = crate::host::environment::workspace(&current).await?;
+    let workspace_dir = workspace.clone();
+    let recording = tokio::task::spawn_blocking(move || {
+        crate::history::Writer::begin(current, &workspace_dir, run_id, runtime)
+    })
+    .await?
+    .context("initialize run history")?;
+    // Unpublish only after history is readable. The CLI uses registration
+    // removal as the acknowledgement of a completed shutdown.
+    let mut registration = None;
+    let result = execute_session(
+        app,
+        parameters,
+        stop,
+        ready,
+        workspace,
+        &recording,
+        &mut registration,
+    )
+    .await;
+    let success = result.is_ok();
+    let saved = tokio::task::spawn_blocking(move || recording.finish(success)).await?;
+    drop(registration);
+    result.and(saved.context("finalize run history"))
+}
+
+async fn execute_session(
+    mut app: Application,
+    parameters: Arc<Parameters>,
+    stop: CancellationToken,
+    ready: Option<tokio::sync::oneshot::Sender<Api>>,
+    workspace: PathBuf,
+    recording: &crate::history::Writer,
+    registration: &mut Option<Registration>,
+) -> Result<()> {
+    let background = ready.is_some();
+    let run_id = recording.id;
+    let runtime = recording.runtime;
+    let current = recording.host.clone();
     let deadline = env::var("TANZANITE_RESOURCE_TIMEOUT_SECS")
         .ok()
         .map(|s| s.parse::<u64>())
@@ -147,10 +185,6 @@ async fn run_session(
     );
     crate::host::dcp::prepare_initialization(&mut model, &current, directory.path())?;
     let observed = Arc::new(Observation::default());
-    let host = current.clone();
-    let store = tokio::task::spawn_blocking(move || crate::history::Store::start(&host, run_id))
-        .await?
-        .context("initialize telemetry storage")?;
     let mut session = match Session::start(
         runtime,
         &directory.path().join("dcp"),
@@ -172,30 +206,29 @@ async fn run_session(
         }
     };
     let client = session.client();
-    let mut registration = None;
     let model = Arc::new(model);
 
+    let api = Api {
+        run_id,
+        runtime,
+        startup_complete: Default::default(),
+        debug_languages,
+        debug,
+        telemetry: Collector::with_store(parameters.redactor.clone(), recording.store.clone()),
+        ca: certificates.as_ref().map(|tls| tls.ca.clone()),
+        parameters: parameters.clone(),
+        client: client.clone(),
+        model: model.clone(),
+        observed: observed.clone(),
+        controls: Arc::new(Controls::default()),
+        inputs: Arc::new(crate::host::input::Inputs::default()),
+        stop: stop.clone(),
+    };
     let execution = async {
         let _watches = client.watch(&observed, &model);
-        let api = Api {
-            run_id,
-            runtime,
-            startup_complete: Default::default(),
-            debug_languages,
-            debug,
-            telemetry: Collector::with_store(parameters.redactor.clone(), store),
-            ca: certificates.as_ref().map(|tls| tls.ca.clone()),
-            parameters: parameters.clone(),
-            client: client.clone(),
-            model: model.clone(),
-            observed: observed.clone(),
-            controls: Arc::new(Controls::default()),
-            inputs: Arc::new(crate::host::input::Inputs::default()),
-            stop: stop.clone(),
-        };
         let router = router(api.clone(), &descriptor.token);
         if !background {
-            registration = Some(Registration::publish(&descriptor)?);
+            *registration = Some(Registration::publish(&descriptor)?);
         }
         eprintln!("Tanzanite session {run_id}");
         eprintln!("Runtime: {runtime}");
@@ -218,6 +251,7 @@ async fn run_session(
                 .with_graceful_shutdown(stop.clone().cancelled_owned()) => result.context("OTLP receiver stopped"),
             result = run_resources(&api, &current, deadline, otlp, ready) => result,
             result = server => result,
+            result = api.record_snapshots(&recording.store), if recording.persistent() => result,
             result = session.monitor() => result,
             signal = signals.join_next(), if !background => match signal {
                 Some(Ok(Ok(()))) => Ok(()),
@@ -230,6 +264,13 @@ async fn run_session(
     .await;
 
     stop.cancel();
+    // Capture the last observed status and redacted output while the runtime
+    // still owns the log streams, even if launch failed.
+    let snapshot = if recording.persistent() {
+        api.archive(&recording.store).await
+    } else {
+        Ok(())
+    };
     // Hook failures must never prevent runtime teardown.
     let live = model
         .resources
@@ -250,7 +291,6 @@ async fn run_session(
     } else {
         Ok(())
     };
-    drop(registration);
     if let Err(error) = cleanup {
         let path = directory.keep();
         let message = format!(
@@ -269,7 +309,7 @@ async fn run_session(
             path.display()
         ));
     }
-    execution.and(stopping).and(stopped)
+    execution.and(stopping).and(stopped).and(snapshot)
 }
 
 async fn shutdown_hooks(

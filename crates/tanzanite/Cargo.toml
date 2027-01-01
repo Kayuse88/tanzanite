@@ -16,7 +16,7 @@ host = [
     "dep:libc", "dep:opentelemetry-proto", "dep:prost", "dep:rcgen", "dep:reqwest",
     "reqwest/json", "reqwest/stream", "dep:serde_json", "dep:serde_yaml", "dep:sha2",
     "dep:tempfile", "dep:time", "dep:tokio", "tokio/full", "dep:tokio-util",
-    "dep:tonic", "dep:uuid", "dep:zip", "dep:rusqlite",
+    "dep:tonic", "dep:uuid", "dep:zip", "dep:rusqlite", "dep:serde_urlencoded",
 ]
 history = ["dep:rusqlite", "dep:serde_json", "dep:serde_urlencoded", "dep:sha2", "dep:uuid"]
 cargo = ["dep:serde_json", "dep:sha2", "dep:tokio"]

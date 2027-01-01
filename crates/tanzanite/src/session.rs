@@ -24,7 +24,7 @@ pub fn host_path(path: impl AsRef<Path>) -> io::Result<PathBuf> {
 }
 
 /// Shared location for per-Host local data, independent of runtime sessions.
-#[cfg(any(feature = "host", feature = "secrets"))]
+#[cfg(any(feature = "host", feature = "secrets", feature = "history"))]
 pub(crate) fn data_dir() -> anyhow::Result<PathBuf> {
     use anyhow::{anyhow, ensure};
     let dir = env::var_os("TANZANITE_DATA_DIR")
@@ -46,7 +46,7 @@ pub(crate) fn data_dir() -> anyhow::Result<PathBuf> {
 
 /// Preserve the existing identifier used for volumes and database passwords.
 /// The input must be the canonical Host package directory.
-#[cfg(any(feature = "host", feature = "secrets"))]
+#[cfg(any(feature = "host", feature = "secrets", feature = "history"))]
 pub(crate) fn host_id(host: &Path) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(host.as_os_str().as_encoded_bytes());

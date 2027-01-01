@@ -1,4 +1,5 @@
 mod actions;
+mod archive;
 mod debug;
 
 use std::collections::{BTreeMap, BTreeSet};

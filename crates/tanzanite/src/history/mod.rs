@@ -1,16 +1,26 @@
 //! SQLite storage for the records projected and redacted by the Host.
 //! Synchronous operations run on blocking workers in the Host.
+mod catalog;
+#[cfg(feature = "host")]
+mod writer;
+pub use catalog::{list, open, Recording, RunInfo};
+#[cfg(feature = "host")]
+pub(crate) use writer::Writer;
 mod query;
 pub(crate) use query::Filters;
 
+#[cfg(feature = "host")]
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result};
+#[cfg(feature = "host")]
+use anyhow::Context;
+use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 pub(crate) const CAPACITY: usize = 2_000;
+#[cfg(feature = "host")]
 pub(crate) const BUCKET_CAPACITY: usize = 32_768;
 
 #[derive(Clone, Copy)]
@@ -39,22 +49,7 @@ pub(crate) struct Record {
 pub(crate) struct Store(Arc<Mutex<Connection>>);
 
 impl Store {
-    pub(crate) fn start(host: &Path, id: uuid::Uuid) -> Result<Self> {
-        use crate::session::{data_dir, host_id, private_dir};
-        match std::env::var("TANZANITE_HISTORY") {
-            Ok(value) if value == "0" || value.eq_ignore_ascii_case("false") => {
-                return Self::new(None)
-            }
-            Ok(value) if value == "1" || value.eq_ignore_ascii_case("true") => (),
-            Err(std::env::VarError::NotPresent) => (),
-            _ => anyhow::bail!("TANZANITE_HISTORY must be 1, 0, true, or false"),
-        }
-        let parent = private_dir(data_dir()?.join("runs"))?;
-        let dir = private_dir(parent.join(host_id(host)))?;
-        let run = private_dir(dir.join(id.to_string()))?;
-        Self::new(Some(&run.join("run.sqlite3")))
-    }
-
+    #[cfg(feature = "host")]
     pub(crate) fn new(path: Option<&Path>) -> Result<Self> {
         let conn = match path {
             None => Connection::open_in_memory()?,
@@ -84,6 +79,7 @@ impl Store {
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
+    #[cfg(feature = "host")]
     pub(crate) fn commit(&self, signal: Signal, records: Vec<Record>) -> Result<()> {
         if records.is_empty() {
             return Ok(());
@@ -170,7 +166,7 @@ fn records(conn: &Connection, signal: Signal, since: f64) -> Result<Vec<Record>>
     Ok(result)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use super::*;
 

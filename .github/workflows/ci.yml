@@ -35,7 +35,7 @@ jobs:
         run: |
           cargo check --locked -p tanzanite --no-default-features
           cargo check --locked -p tanzanite-cli
-          for feature in host cargo secrets http testing rust javascript python go bun pnpm yarn turbo; do
+          for feature in host cargo history secrets http testing rust javascript python go bun pnpm yarn turbo; do
             cargo check --locked -p tanzanite --no-default-features --features "$feature"
           done
       - name: Verify that each tool and data service enables only itself and host

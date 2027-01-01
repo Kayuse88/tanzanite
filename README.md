@@ -160,6 +160,14 @@ Use `--name` to match an exact metric series. Histograms expose `.count` and, wh
 
 All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--since` (such as `30s`, `5m` or `1h`) and `--limit` (1–2,000). They show the latest 100 matches in chronological order by default. A span query by trace ID defaults to 2,000. The Host writes redacted records to a private SQLite database per run. Set `TANZANITE_HISTORY=0` to keep only the live, in-memory database. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
 
+### Run history
+
+By default the Host records runs even with `--no-dashboard`. Each canonical Host package directory has its own history in `TANZANITE_DATA_DIR/runs/<host-id>/<run-id>/run.sqlite3`. The Host keeps the latest ten finished runs, including failures. Cleanup skips active sessions and open recordings. An interrupted run retains the last committed telemetry and resource snapshot. Its approximate end time comes from the database modification time.
+
+The snapshot records the last observed resource state before teardown. It omits resource actions, interactive input, credentials, process arguments and environment variables. At shutdown the Host also captures up to 1 MiB per instance for each of stdout and stderr from the latest launch. Console capture is best effort and may be incomplete if the runtime exits abruptly or its streams time out.
+
+Records are local and unencrypted. The Host masks declared secrets before storage, but application output can contain other sensitive data. Keep the data directory private. Set `TANZANITE_HISTORY=0` before starting the Host to disable disk recording for that run.
+
 ## Define a Host
 
 A Host is a Rust binary that depends on `tanzanite`. The default `host` feature includes `add_process()` for executables and `add_container()` for container images. Enable the `rust` feature to register Cargo projects.
@@ -773,6 +781,7 @@ Packaged releases work with the default settings. You can use the following sett
 | `TANZANITE_RUNTIME_DIR` | Sets the user-specific absolute path for session registration files for running Hosts. |
 | `TANZANITE_RESOURCE_TIMEOUT_SECS` | Sets the timeout for network setup, each service or dependency-linked task including waits, and each resource command. Defaults to 120 seconds per operation. Standalone pre-start tasks have no time limit. |
 | `TANZANITE_TUNNEL_BASE_IMAGE` | Overrides the base image DCP uses to build its container-to-host tunnel client. Leave unset to use the DCP default. |
+| `TANZANITE_HISTORY` | Set to `0` to disable persistent run history. Live telemetry remains available. Defaults to `1`. |
 | `TANZANITE_DASHBOARD` | Set to `0` to disable the dashboard. The Host continues to collect telemetry. Defaults to `1`. |
 | `TANZANITE_DASHBOARD_OPEN` | Set to `0` to suppress the browser or `1` to force it open. Unset uses [local dashboard defaults](#local-dashboard). CLI flags override environment settings. |
 
