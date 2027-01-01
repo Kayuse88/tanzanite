@@ -1,6 +1,5 @@
 //! Read-only queries for the authenticated control listener. Both the dashboard
 //! and CLI use the same redacted records, regardless of the export transport.
-use std::collections::{BTreeMap, BTreeSet};
 
 use axum::{
     extract::{Path, Query, State},
@@ -9,10 +8,9 @@ use axum::{
     routing::get,
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 
-use super::{Collector, Record, Shared, CAPACITY};
+use super::{Collector, Store};
+use crate::history::Filters;
 
 impl Collector {
     pub(in crate::host) fn control(&self) -> Router {
@@ -22,173 +20,35 @@ impl Collector {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Filters {
-    service: Option<String>,
-    #[serde(default)]
-    since: f64,
-    limit: Option<usize>,
-    trace_id: Option<String>,
-    severity: Option<String>,
-    name: Option<String>,
-    errors_only: Option<bool>,
-}
-
-impl Filters {
-    fn validate(&mut self, signal: &str) -> Result<(), &'static str> {
-        if !self.since.is_finite() || self.since < 0.0 {
-            return Err("since must be a nonnegative Unix timestamp in milliseconds");
-        }
-        if self.limit.is_some_and(|n| !(1..=CAPACITY).contains(&n)) {
-            return Err("limit must be between 1 and 2000");
-        }
-        if [&self.service, &self.severity, &self.name]
-            .into_iter()
-            .flatten()
-            .any(|s| s.trim().is_empty())
-        {
-            return Err("service, severity and name cannot be empty");
-        }
-        if let Some(id) = &mut self.trace_id {
-            if signal == "metrics" {
-                return Err("metrics do not support trace_id");
-            }
-            if id.len() != 32
-                || !id.bytes().all(|b| b.is_ascii_hexdigit())
-                || id.bytes().all(|b| b == b'0')
-            {
-                return Err("trace_id must be a nonzero 32-digit hexadecimal ID");
-            }
-            id.make_ascii_lowercase();
-        }
-        if (self.severity.is_some() && signal != "logs")
-            || (self.name.is_some() && signal != "metrics")
-            || (self.errors_only.is_some() && !matches!(signal, "spans" | "traces"))
-        {
-            return Err("unsupported filter for this signal");
-        }
-        Ok(())
-    }
-
-    fn matches(&self, value: &Value) -> bool {
-        self.service.as_ref().is_none_or(|s| value["service"] == *s)
-            && self.name.as_ref().is_none_or(|name| value["name"] == *name)
-            && self.severity.as_ref().is_none_or(|level| {
-                value["severity"]
-                    .as_str()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(level))
-            })
-            && (self.errors_only != Some(true) || value["error"] == true)
-    }
-
-    // Group before filtering by service or failure. A downstream failure
-    // contributes to its root's trace even if the root itself succeeded.
-    fn traces(&self, rows: Vec<&Record>) -> Vec<Value> {
-        let mut grouped = BTreeMap::<&str, Vec<&Record>>::new();
-        for row in rows {
-            if let Some(id) = row.value["traceId"].as_str() {
-                grouped.entry(id).or_default().push(row);
-            }
-        }
-        let mut groups: Vec<_> = grouped.into_iter().collect();
-        groups.sort_by(|(_, a), (_, b)| a[0].time.total_cmp(&b[0].time));
-        groups
-            .into_iter()
-            .filter_map(|(id, spans)| {
-                let error = spans.iter().any(|s| s.value["error"] == true);
-                let services: BTreeSet<_> = spans
-                    .iter()
-                    .filter_map(|s| s.value["service"].as_str())
-                    .collect();
-                if self.errors_only == Some(true) && !error
-                    || self
-                        .service
-                        .as_deref()
-                        .is_some_and(|s| !services.contains(s))
-                {
-                    return None;
-                }
-                let root = spans
-                    .iter()
-                    .copied()
-                    .find(|s| s.value["parentSpanId"].is_null())
-                    .unwrap_or(spans[0]);
-                let start = spans[0].time;
-                let duration = spans
-                    .iter()
-                    .map(|s| (s.time - start) + s.value["duration"].as_f64().unwrap_or_default())
-                    .fold(0.0, f64::max);
-                Some(json!({
-                    "traceId": id, "name": root.value["name"], "service": root.value["service"],
-                    "start": start, "duration": duration, "spanCount": spans.len(),
-                    "services": services, "error": error,
-                }))
-            })
-            .collect()
-    }
-}
-
-fn latest<T: Serialize>(signal: &str, rows: &[T], limit: usize) -> Response {
-    let window = &rows[rows.len().saturating_sub(limit)..];
-    (
-        [(header::CACHE_CONTROL, "no-store")],
-        Json(BTreeMap::from([(signal, window)])),
-    )
-        .into_response()
-}
-
 async fn query(
-    State(store): State<Shared>,
+    State(store): State<Store>,
     Path(signal): Path<String>,
     Query(mut filters): Query<Filters>,
 ) -> Result<Response, (StatusCode, &'static str)> {
     filters
         .validate(&signal)
         .map_err(|detail| (StatusCode::BAD_REQUEST, detail))?;
-    // Only copy the requested history's Arc pointers under the ingestion lock.
-    let history = {
-        let store = store.lock().unwrap();
-        match signal.as_str() {
-            "logs" => &store.logs,
-            "traces" | "spans" => &store.spans,
-            "metrics" => &store.metrics,
-            _ => return Err((StatusCode::NOT_FOUND, "unknown telemetry signal")),
-        }
-        .clone()
-    };
+
+    if !matches!(signal.as_str(), "logs" | "traces" | "spans" | "metrics") {
+        return Err((StatusCode::NOT_FOUND, "unknown telemetry signal"));
+    }
     tokio::task::spawn_blocking(move || {
-        let default = if signal == "spans" && filters.trace_id.is_some() {
-            CAPACITY
-        } else {
-            100
-        };
-        let limit = filters.limit.unwrap_or(default);
-        let mut records = history.recent(filters.since);
-        if let Some(id) = filters.trace_id.as_ref() {
-            records.retain(|row| row.value["traceId"] == *id);
-        }
-        if signal == "traces" {
-            latest(&signal, &filters.traces(records), limit)
-        } else {
-            let values: Vec<_> = records
-                .into_iter()
-                .map(|r| &r.value)
-                .filter(|v| filters.matches(v))
-                .collect();
-            latest(&signal, &values, limit)
-        }
+        let data = store.query(&signal, filters)?;
+        Ok::<_, anyhow::Error>(([(header::CACHE_CONTROL, "no-store")], Json(data)).into_response())
     })
     .await
-    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "telemetry query failed"))
+    .ok()
+    .and_then(Result::ok)
+    .ok_or((StatusCode::INTERNAL_SERVER_ERROR, "telemetry query failed"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::telemetry::{commit, Redactor, Signal, MAX_BYTES};
+    use crate::host::telemetry::{Record, Redactor, Signal, MAX_BYTES};
     use axum::body::{to_bytes, Body};
     use axum::http::Request;
+    use serde_json::{json, Value};
     use tower::ServiceExt;
 
     const TRACE: &str = "1234567890abcdef1234567890abcdef";
@@ -198,7 +58,10 @@ mod tests {
             .as_f64()
             .or_else(|| value["start"].as_f64())
             .unwrap();
-        commit(&collector.store, signal, vec![Record { time, value }]);
+        collector
+            .store
+            .commit(signal, vec![Record { time, value }])
+            .unwrap();
     }
 
     async fn get_response(app: &Router, path: &str) -> Response {

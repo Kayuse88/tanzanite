@@ -7,7 +7,7 @@ use opentelemetry_proto::tonic::collector::{
     logs::v1::ExportLogsServiceRequest, metrics::v1::ExportMetricsServiceRequest,
     trace::v1::ExportTraceServiceRequest,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use super::*;
@@ -371,13 +371,18 @@ async fn histogram_limits_span_metrics_and_evict_in_arrival_order() {
     assert_eq!(result.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(read(&app, "").await["metrics"], json!([]));
 
-    let mut history = History::default();
-    for i in 0..=(BUCKET_CAPACITY / 512) {
-        history.push(Record {
+    let db = Store::new(None).unwrap();
+    let batch = (0..=(BUCKET_CAPACITY / 512))
+        .map(|i| Record {
             time: i as f64,
-            value: json!({"distribution":{"buckets":vec![0;512]}}),
-        });
-    }
-    assert_eq!(history.buckets, BUCKET_CAPACITY);
-    assert_eq!(history.rows.front().unwrap().time, 1.0);
+            value: json!({"time":i, "distribution":{"buckets":vec![0;512]}}),
+        })
+        .collect();
+    db.commit(Signal::Metrics, batch).unwrap();
+    let metrics = db.snapshot(0.0).unwrap();
+    assert_eq!(
+        metrics["metrics"].as_array().unwrap().len(),
+        BUCKET_CAPACITY / 512
+    );
+    assert_eq!(metrics["metrics"][0]["time"], 1);
 }

@@ -36,6 +36,8 @@ pub mod discovery;
 mod expression;
 mod health;
 #[cfg(feature = "host")]
+mod history;
+#[cfg(feature = "host")]
 mod host;
 #[cfg(feature = "host")]
 pub use host::{Application, Host, RunningApplication};

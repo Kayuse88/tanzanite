@@ -158,7 +158,7 @@ The optional service argument matches the exported `service.name`, which default
 
 Use `--name` to match an exact metric series. Histograms expose `.count` and, when a mean is available, `.mean`. The count point includes any distribution buckets in JSON output.
 
-All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--since` (such as `30s`, `5m` or `1h`) and `--limit` (1–2,000). They show the latest 100 matches in chronological order by default. A span query by trace ID defaults to 2,000. History resides in memory for the lifetime of the Host. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
+All four commands support `--run <id>`, `--manifest-path <path>`, `--json`, `--since` (such as `30s`, `5m` or `1h`) and `--limit` (1–2,000). They show the latest 100 matches in chronological order by default. A span query by trace ID defaults to 2,000. The Host writes redacted records to a private SQLite database per run. Set `TANZANITE_HISTORY=0` to keep only the live, in-memory database. See [OpenTelemetry configuration and limits](dashboard/README.md#send-opentelemetry).
 
 ## Define a Host
 

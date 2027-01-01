@@ -16,8 +16,9 @@ host = [
     "dep:libc", "dep:opentelemetry-proto", "dep:prost", "dep:rcgen", "dep:reqwest",
     "reqwest/json", "reqwest/stream", "dep:serde_json", "dep:serde_yaml", "dep:sha2",
     "dep:tempfile", "dep:time", "dep:tokio", "tokio/full", "dep:tokio-util",
-    "dep:tonic", "dep:uuid", "dep:zip",
+    "dep:tonic", "dep:uuid", "dep:zip", "dep:rusqlite",
 ]
+history = ["dep:rusqlite", "dep:serde_json", "dep:serde_urlencoded", "dep:sha2", "dep:uuid"]
 cargo = ["dep:serde_json", "dep:sha2", "dep:tokio"]
 # Allow the CLI to manage local secrets without pulling in the Host runtime.
 secrets = ["dep:base64", "dep:getrandom", "dep:libc", "dep:serde_json", "dep:sha2", "dep:tempfile"]
@@ -52,6 +53,8 @@ percent-encoding = "2"
 prost = { version = "0.14", optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"], optional = true }
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
+serde_urlencoded = { version = "0.7", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 serde_yaml = { version = "0.9", optional = true }

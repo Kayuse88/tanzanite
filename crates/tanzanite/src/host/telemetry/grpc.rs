@@ -18,7 +18,6 @@ use opentelemetry_proto::tonic::collector::{
 use tonic::{codec::CompressionEncoding, service::Routes, Request, Response, Status};
 
 use super::{
-    commit,
     convert::{self, Batch},
     Collector, Signal, MAX_BYTES,
 };
@@ -53,16 +52,22 @@ macro_rules! receiver {
             ) -> Result<Response<$response>, Status> {
                 let batch = Batch::$signal(request.into_inner());
                 let mask = self.redactor.clone();
-                let records = tokio::task::spawn_blocking(move || convert::project(batch, &mask))
-                    .await
-                    .map_err(|_| Status::internal("collector unavailable"))?
-                    .map_err(|status| match status {
-                        StatusCode::PAYLOAD_TOO_LARGE => {
-                            Status::resource_exhausted("batch too large")
-                        }
-                        _ => Status::invalid_argument("invalid OTLP payload"),
-                    })?;
-                commit(&self.store, Signal::$signal, records);
+                let store = self.store.clone();
+                tokio::task::spawn_blocking(move || {
+                    let rows = convert::project(batch, &mask)?;
+                    store
+                        .commit(Signal::$signal, rows)
+                        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+                })
+                .await
+                .map_err(|_| Status::internal("collector unavailable"))?
+                .map_err(|status| match status {
+                    StatusCode::PAYLOAD_TOO_LARGE => Status::resource_exhausted("batch too large"),
+                    StatusCode::INTERNAL_SERVER_ERROR => {
+                        Status::internal("telemetry storage failed")
+                    }
+                    _ => Status::invalid_argument("invalid OTLP payload"),
+                })?;
                 Ok(Response::new(Default::default()))
             }
         }

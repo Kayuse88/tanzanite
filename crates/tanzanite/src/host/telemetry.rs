@@ -6,9 +6,8 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-use std::collections::VecDeque;
+use crate::history::{Record, Signal, Store, BUCKET_CAPACITY};
 use std::io::Read;
-use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -19,83 +18,29 @@ use axum::{Extension, Json, Router};
 use flate2::read::MultiGzDecoder;
 use prost::Message;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::host::redaction::Redactor;
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const CAPACITY: usize = 2_000;
-// A compact binary histogram can expand to hundreds of JSON objects.
-// Bound both a single export and the retained distributions across exports.
-const BUCKET_CAPACITY: usize = 32_768;
 const JSON: &str = "application/json";
 const PROTOBUF: &str = "application/x-protobuf";
-
-struct Record {
-    time: f64,
-    value: Value,
-}
-
-impl Record {
-    fn buckets(&self) -> usize {
-        self.value
-            .get("distribution")
-            .and_then(|d| d.get("buckets"))
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len)
-    }
-}
-
-#[derive(Clone, Default)]
-struct History {
-    rows: VecDeque<Arc<Record>>,
-    buckets: usize,
-}
-
-impl History {
-    fn recent(&self, since: f64) -> Vec<&Record> {
-        let mut rows: Vec<_> = self
-            .rows
-            .iter()
-            .map(AsRef::as_ref)
-            .filter(|row| row.time >= since)
-            .collect();
-        rows.sort_by(|a, b| a.time.total_cmp(&b.time));
-        rows
-    }
-
-    fn push(&mut self, record: Record) {
-        self.buckets += record.buckets();
-        self.rows.push_back(Arc::new(record));
-        while self.rows.len() > CAPACITY || self.buckets > BUCKET_CAPACITY {
-            self.buckets -= self.rows.pop_front().expect("nonempty history").buckets();
-        }
-    }
-}
-
-type Shared = Arc<Mutex<Store>>;
-
-#[derive(Clone, Default)]
-struct Store {
-    logs: History,
-    spans: History,
-    metrics: History,
-}
 
 /// Both transports write to the same bounded histories. The listener forwarded
 /// to containers has no access to snapshots or to dashboard/control routes.
 #[derive(Clone)]
 pub(super) struct Collector {
-    store: Shared,
+    store: Store,
     redactor: Redactor,
 }
 
 impl Collector {
+    #[cfg(test)]
     pub fn new(redactor: Redactor) -> Self {
-        Self {
-            store: Shared::default(),
-            redactor,
-        }
+        Self::with_store(redactor, Store::new(None).unwrap())
+    }
+
+    pub fn with_store(redactor: Redactor, store: Store) -> Self {
+        Self { store, redactor }
     }
 
     pub fn dashboard(&self) -> Router {
@@ -131,39 +76,19 @@ struct Filter {
     since: f64,
 }
 
-#[derive(Serialize)]
-struct Snapshot<'a> {
-    logs: Vec<&'a Value>,
-    spans: Vec<&'a Value>,
-    metrics: Vec<&'a Value>,
-}
-
 async fn snapshot(
-    State(store): State<Shared>,
+    State(store): State<Store>,
     Query(Filter { since }): Query<Filter>,
 ) -> Result<Response, StatusCode> {
     if !since.is_finite() || since < 0.0 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    // Clone references only. Sorting and serializing large snapshots must not
-    // block incoming exporters or the Host's other async tasks.
-    let data = store.lock().unwrap().clone();
+
     tokio::task::spawn_blocking(move || {
-        fn values(series: &History, since: f64) -> Vec<&Value> {
-            series
-                .recent(since)
-                .into_iter()
-                .map(|row| &row.value)
-                .collect()
-        }
-        Json(Snapshot {
-            logs: values(&data.logs, since),
-            spans: values(&data.spans, since),
-            metrics: values(&data.metrics, since),
-        })
-        .into_response()
+        store.snapshot(since).map(|data| Json(data).into_response())
     })
     .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
@@ -176,15 +101,8 @@ struct Failure {
     message: String,
 }
 
-#[derive(Clone, Copy)]
-enum Signal {
-    Logs,
-    Traces,
-    Metrics,
-}
-
 async fn receive(
-    State(store): State<Shared>,
+    State(store): State<Store>,
     Extension(redactor): Extension<Redactor>,
     Path(signal): Path<String>,
     headers: HeaderMap,
@@ -231,52 +149,40 @@ async fn receive(
         } else {
             &bytes[..]
         };
-        convert::decode(signal, binary, body, &redactor)
+        let rows = convert::decode(signal, binary, body, &redactor)?;
+        store
+            .commit(signal, rows)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let batch = match batch {
-        Ok(rows) => rows,
-        Err(status) => {
-            let (code, message) = if status == StatusCode::PAYLOAD_TOO_LARGE {
-                (8, "Batch too large")
-            } else {
-                (3, "Invalid OTLP payload")
-            };
-            let failure = Failure {
-                code,
-                message: message.into(),
-            };
-            return Ok(if binary {
-                (
-                    status,
-                    [(header::CONTENT_TYPE, PROTOBUF)],
-                    failure.encode_to_vec(),
-                )
-                    .into_response()
-            } else {
-                (status, Json(failure)).into_response()
-            });
-        }
-    };
-    commit(&store, signal, batch);
+    if let Err(status) = batch {
+        let (code, message) = if status == StatusCode::PAYLOAD_TOO_LARGE {
+            (8, "Batch too large")
+        } else if status == StatusCode::INTERNAL_SERVER_ERROR {
+            (13, "Telemetry storage failed")
+        } else {
+            (3, "Invalid OTLP payload")
+        };
+        let failure = Failure {
+            code,
+            message: message.into(),
+        };
+        return Ok(if binary {
+            (
+                status,
+                [(header::CONTENT_TYPE, PROTOBUF)],
+                failure.encode_to_vec(),
+            )
+                .into_response()
+        } else {
+            (status, Json(failure)).into_response()
+        });
+    }
     Ok(if binary {
         ([(header::CONTENT_TYPE, PROTOBUF)], ()).into_response()
     } else {
         ([(header::CONTENT_TYPE, JSON)], "{}").into_response()
     })
-}
-
-fn commit(store: &Shared, signal: Signal, batch: Vec<Record>) {
-    // Commit only complete batches. Eviction uses arrival order even if clocks differ.
-    let mut data = store.lock().unwrap();
-    let history = match signal {
-        Signal::Logs => &mut data.logs,
-        Signal::Traces => &mut data.spans,
-        Signal::Metrics => &mut data.metrics,
-    };
-    for row in batch {
-        history.push(row);
-    }
 }

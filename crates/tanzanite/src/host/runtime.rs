@@ -147,6 +147,10 @@ async fn run_session(
     );
     crate::host::dcp::prepare_initialization(&mut model, &current, directory.path())?;
     let observed = Arc::new(Observation::default());
+    let host = current.clone();
+    let store = tokio::task::spawn_blocking(move || crate::history::Store::start(&host, run_id))
+        .await?
+        .context("initialize telemetry storage")?;
     let mut session = match Session::start(
         runtime,
         &directory.path().join("dcp"),
@@ -179,7 +183,7 @@ async fn run_session(
             startup_complete: Default::default(),
             debug_languages,
             debug,
-            telemetry: Collector::new(parameters.redactor.clone()),
+            telemetry: Collector::with_store(parameters.redactor.clone(), store),
             ca: certificates.as_ref().map(|tls| tls.ca.clone()),
             parameters: parameters.clone(),
             client: client.clone(),

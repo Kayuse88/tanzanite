@@ -87,7 +87,7 @@ fn default_dir() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unavailable"))
 }
 
-fn private_dir(path: PathBuf) -> io::Result<PathBuf> {
+pub(crate) fn private_dir(path: PathBuf) -> io::Result<PathBuf> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
