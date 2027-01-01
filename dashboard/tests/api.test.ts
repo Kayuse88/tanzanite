@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { api, connect, consolePath, controlResource, loadView, pastRuns } from '../src/lib/api.ts';
+import { api, connect, consolePath, controlResource, loadView, pastRuns, setRunPinned } from '../src/lib/api.ts';
 
 test('only authenticated dashboard requests reach the Host and reloads reuse the tab token', async (t) => {
   const storage = new Map<string, string>();
@@ -113,4 +113,25 @@ test('expired or mismatched historical snapshots never pick up data from the liv
   expired = true;
   await assert.rejects(loadView(run, signal), /unavailable/);
   assert.ok(paths.every((path) => path.startsWith('/api/runs/previous')));
+});
+
+test('run pins use authenticated dashboard POSTs with an explicit retention state', async (t) => {
+  const { signal } = new AbortController();
+  const updates: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    assert.equal(path, '/api/runs/previous/pin');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.signal, signal);
+    const headers = new Headers(options.headers);
+    assert.equal(headers.get('x-tanzanite-token'), 'secret');
+    assert.equal(headers.get('x-tanzanite'), 'dashboard');
+    assert.equal(headers.get('content-type'), 'application/json');
+    updates.push(JSON.parse(String(options.body)));
+    return new Response(null, { status: updates.length === 1 ? 204 : 404 });
+  });
+  connect('secret');
+  t.after(() => connect(''));
+  await setRunPinned('previous', true, signal);
+  await assert.rejects(setRunPinned('previous', false, signal), /retention/);
+  assert.deepEqual(updates, [{ pinned: true }, { pinned: false }]);
 });

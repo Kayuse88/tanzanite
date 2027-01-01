@@ -36,6 +36,16 @@ export async function pastRuns(signal: AbortSignal): Promise<RunInfo[]> {
   return response.json();
 }
 
+export async function setRunPinned(id: string, pinned: boolean, signal: AbortSignal) {
+  const response = await api(`/api/runs/${encodeURIComponent(id)}/pin`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pinned }),
+    signal
+  });
+  if (!response.ok) throw new Error('Could not update run retention.');
+}
+
 // Fetch the resource snapshot and telemetry as one view. Never fall back to
 // the live Host if an older run disappears between listing and opening it.
 export async function loadView(run: RunInfo | undefined, signal: AbortSignal) {

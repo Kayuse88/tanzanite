@@ -1,4 +1,4 @@
-//! Read-only access is deliberately separate from commands that control a live Host.
+//! Inspect recorded runs and manage their retention independently of the live Host.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -27,14 +27,40 @@ fn timestamp(ms: u64) -> Result<String> {
     ))
 }
 
-pub async fn list(manifest: Option<&Path>, json: bool) -> Result<i32> {
-    let runs = history::list(&host_directory(manifest).await?)?;
+#[derive(clap::Subcommand)]
+pub enum Action {
+    /// Keep a finished run outside the ten-run retention limit
+    Pin { id: String },
+    /// Return a finished run to normal cleanup at Host shutdown
+    Unpin { id: String },
+}
+
+pub async fn execute(manifest: Option<&Path>, action: Option<Action>, json: bool) -> Result<i32> {
+    let host = host_directory(manifest).await?;
+    if let Some(action) = action {
+        let (id, pinned) = match action {
+            Action::Pin { id } => (id, true),
+            Action::Unpin { id } => (id, false),
+        };
+        let mut run = history::open(&host, &id)?;
+        run.set_pinned(pinned)?;
+        if json {
+            output::emit(json!({
+                "ok": true, "command": if pinned { "history pin" } else { "history unpin" },
+                "run_id": id, "pinned": pinned
+            }))?;
+        } else {
+            println!("{} run {id}.", if pinned { "Pinned" } else { "Unpinned" });
+        }
+        return Ok(0);
+    }
+    let runs = history::list(&host)?;
     if json {
         let runs: Vec<_> = runs
             .iter()
             .map(|run| {
                 json!({
-                    "run_id": run.id, "runtime": run.runtime, "state": run.state,
+                    "run_id": run.id, "runtime": run.runtime, "state": run.state, "pinned": run.pinned,
                     "started_at": run.started_at, "ended_at": run.ended_at
                 })
             })
@@ -44,12 +70,12 @@ pub async fn list(manifest: Option<&Path>, json: bool) -> Result<i32> {
         println!("No recorded runs for this Host.");
     } else {
         println!(
-            "{:<36}  {:<19}  {:<19}  {:<11}  RUNTIME",
-            "RUN", "STARTED (UTC)", "ENDED (UTC)", "STATE"
+            "{:<36}  {:<19}  {:<19}  {:<11}  {:<9}  PINNED",
+            "RUN", "STARTED (UTC)", "ENDED (UTC)", "STATE", "RUNTIME"
         );
         for run in runs {
             println!(
-                "{:<36}  {:<19}  {:<19}  {:<11}  {}",
+                "{:<36}  {:<19}  {:<19}  {:<11}  {:<9}  {}",
                 run.id,
                 timestamp(run.started_at)?,
                 run.ended_at
@@ -59,6 +85,7 @@ pub async fn list(manifest: Option<&Path>, json: bool) -> Result<i32> {
                     .unwrap_or("-"),
                 run.state,
                 run.runtime,
+                if run.pinned { "yes" } else { "-" },
             );
         }
     }

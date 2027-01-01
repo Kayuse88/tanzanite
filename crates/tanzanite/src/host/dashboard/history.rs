@@ -1,4 +1,4 @@
-//! Read-only recording endpoints on the authenticated dashboard listener.
+//! Read-only recordings and retention controls on the authenticated dashboard listener.
 //! No historical identifier can be used as a live control target.
 use super::Console;
 use crate::history::{self, Recording, RunInfo, Writer};
@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Json, Router,
 };
 use serde::Deserialize;
@@ -22,6 +22,7 @@ pub(super) fn routes(writer: &Writer) -> Router {
     Router::new()
         .route("/api/runs", get(list))
         .route("/api/runs/{id}", get(session))
+        .route("/api/runs/{id}/pin", post(set_pin))
         .route("/api/runs/{id}/telemetry", get(telemetry))
         .route("/api/runs/{id}/logs", get(logs))
         .with_state(Catalog {
@@ -45,7 +46,7 @@ async fn list(State(catalog): State<Catalog>) -> Result<Json<Vec<RunInfo>>, Stat
 
 // Open on a blocking worker. This also keeps SQLite or filesystem diagnostics
 // (including local paths) out of browser responses.
-async fn read(
+async fn with_recording(
     catalog: Catalog,
     id: String,
     load: impl FnOnce(Recording) -> Result<Response, StatusCode> + Send + 'static,
@@ -66,11 +67,29 @@ async fn session(
     State(catalog): State<Catalog>,
     Path(id): Path<String>,
 ) -> Result<Response, StatusCode> {
-    read(catalog, id, |run| {
+    with_recording(catalog, id, |run| {
         let view = run
             .session()
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         Ok(Json(view).into_response())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Pin {
+    pinned: bool,
+}
+
+async fn set_pin(
+    State(catalog): State<Catalog>,
+    Path(id): Path<String>,
+    Json(Pin { pinned }): Json<Pin>,
+) -> Result<Response, StatusCode> {
+    with_recording(catalog, id, move |mut run| {
+        run.set_pinned(pinned)
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
 }
@@ -89,7 +108,7 @@ async fn telemetry(
     if !since.is_finite() || since < 0. {
         return Err(StatusCode::BAD_REQUEST);
     }
-    read(catalog, id, move |run| {
+    with_recording(catalog, id, move |run| {
         let data = run
             .snapshot(since)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -106,7 +125,7 @@ async fn logs(
     if q.follow || !matches!(q.source.as_deref(), None | Some("stdout" | "stderr")) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    read(catalog, id, move |run| {
+    with_recording(catalog, id, move |run| {
         let text = run
             .logs(&q.name, q.source.as_deref().unwrap_or("stdout"))
             .map_err(|_| StatusCode::NOT_FOUND)?;

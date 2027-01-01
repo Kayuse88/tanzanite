@@ -37,6 +37,7 @@ export interface RunInfo {
   endedAt: number | null;
   runtime: string;
   state: string;
+  pinned?: boolean;
 }
 
 export type Attributes = Record<string, string>;

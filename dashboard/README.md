@@ -12,7 +12,9 @@ Treat the printed URL as a credential. Its fragment contains a separate dashboar
 
 ## Review earlier runs
 
-Open **Run history** in a running Host’s dashboard and select a previous run by start time or run ID. The Host keeps up to ten previous runs, including runs with the dashboard disabled. Use **Back to live** to return to the running session. The Host continues collecting live telemetry while you inspect history.
+Open **Run history** in a running Host’s dashboard and select a previous run by start time or run ID. Use **Back to live** to return to the running session. The Host continues collecting live telemetry while you inspect history.
+
+Select **Pin run** beside a recording to protect it from automatic cleanup. The Host keeps every pinned run plus the ten latest unpinned finished runs, including runs with the dashboard disabled. **Unpin run** restores normal cleanup at the next shutdown. Run pins are shared with the CLI and independent of pinned resources in the sidebar.
 
 The **Read-only** view shows saved resource state, captured console output and telemetry. **Entire run** displays all retained records. Shorter time ranges end when the run finished. For interrupted runs the Host estimates that time from the last database write. Endpoint buttons copy the recorded address. Resource commands, input, console streaming and Host shutdown are available only in the live view.
 

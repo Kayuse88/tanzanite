@@ -48,7 +48,9 @@ A detached Host runs independently of the CLI. Keep its ID for subsequent comman
 
 ## Inspect an earlier run
 
-Use `tanzanite history --manifest-path "$manifest" --json` for the selected Host. The `runs` array is newest first. Each entry includes `run_id`, `runtime`, `state`, `started_at` and `ended_at` in Unix milliseconds. A running session has no end time. An interrupted run uses the database modification time as an estimate.
+Use `tanzanite history --manifest-path "$manifest" --json` for the selected Host. The `runs` array is newest first. Each entry includes `run_id`, `runtime`, `state`, `pinned` and Unix millisecond timestamps `started_at` and `ended_at`. A running session has no end time. An interrupted run uses the database modification time as an estimate.
+
+Use `tanzanite history pin "$id" --manifest-path "$manifest" --json` to preserve a finished run beyond the ten most recent unpinned runs. Use `history unpin` to return it to normal cleanup. Both commands return `run_id` and the updated `pinned` boolean.
 
 Pass the same manifest and an explicit `--run "$id"` to `ps`, `logs` or any `otel` query. For a recorded run, `--since 10m` selects its final ten minutes. Saved addresses represent a past snapshot. Follow mode and control commands require a live Host.
 

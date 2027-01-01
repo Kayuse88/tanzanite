@@ -119,11 +119,14 @@ enum Action {
         #[arg(long, conflicts_with = "manifest_path")]
         all: bool,
     },
-    /// List this Host's recorded runs, newest first
+    /// List this Host's recorded runs, newest first, or manage retention
     ///
     /// Use --run <ID> with ps, logs or otel to inspect a past run. Select the
     /// same Host manifest used at launch. JSON timestamps are Unix milliseconds.
-    History,
+    History {
+        #[command(subcommand)]
+        action: Option<history::Action>,
+    },
     /// Wait for a local service to reach a state
     Wait {
         #[command(flatten)]
@@ -250,8 +253,11 @@ async fn main() {
         error.exit()
     });
     let name = match matches.subcommand() {
-        Some((command @ ("skill" | "otel" | "secret"), sub)) => {
-            format!("{command} {}", sub.subcommand_name().unwrap_or_default())
+        Some((command @ ("skill" | "otel" | "secret" | "history"), sub)) => {
+            sub.subcommand_name().map_or_else(
+                || command.to_owned(),
+                |action| format!("{command} {action}"),
+            )
         }
         Some((command, _)) => command.to_owned(),
         None => "cli".to_owned(),
@@ -284,7 +290,7 @@ async fn execute(cli: Cli) -> Result<i32> {
         Action::Skill(options) => skill::execute(options, json),
         Action::Secret(options) => secret::execute(manifest, options, json).await,
         Action::Otel(options) => otel::execute(manifest, options, json).await,
-        Action::History => history::list(manifest, json).await,
+        Action::History { action } => history::execute(manifest, action, json).await,
         Action::Sessions { all } => {
             let workspace = if all {
                 None

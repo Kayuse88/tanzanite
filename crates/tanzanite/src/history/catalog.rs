@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 pub(super) const DB: &str = "run.sqlite3";
 pub(super) const LOCK: &str = "run.lock";
+const PIN: &str = "run.pin";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,12 +25,14 @@ pub struct RunInfo {
     pub ended_at: Option<u64>,
     pub runtime: String,
     pub state: String,
+    pub pinned: bool,
 }
 
 /// A shared lease protects a read-only recording from concurrent pruning.
 pub struct Recording {
     pub info: RunInfo,
     pub(super) store: Store,
+    directory: PathBuf,
     _lease: File,
 }
 
@@ -52,6 +55,22 @@ fn check_dir(path: &Path) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
     Ok(())
+}
+
+// Keep the recording database read-only, including for runs from earlier
+// releases. Its mtime is the estimated end of an interrupted run.
+pub(super) fn is_pinned(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path.join(PIN)) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file() && !crate::cache::is_link(&meta),
+                "invalid run pin"
+            );
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn read(dir: &Path, id: &str) -> Result<(RunInfo, Connection, Option<File>)> {
@@ -83,6 +102,7 @@ fn read(dir: &Path, id: &str) -> Result<(RunInfo, Connection, Option<File>)> {
     conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON;")?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(version == 1, "incompatible history schema");
+    let pinned = is_pinned(&path)?;
     let mut info = conn.query_row(
         "SELECT started_at, ended_at, runtime, state FROM run WHERE id = ?1",
         [id],
@@ -93,6 +113,7 @@ fn read(dir: &Path, id: &str) -> Result<(RunInfo, Connection, Option<File>)> {
                 ended_at: row.get(1)?,
                 runtime: row.get(2)?,
                 state: row.get(3)?,
+                pinned,
             })
         },
     )?;
@@ -147,11 +168,33 @@ pub(super) fn open_in(dir: &Path, id: &str) -> Result<Recording> {
     Ok(Recording {
         info,
         store: Store(Arc::new(Mutex::new(conn))),
+        directory: dir.join(id),
         _lease: lease,
     })
 }
 
 impl Recording {
+    /// Keep a finished run outside the normal retention limit. The shared
+    /// lease prevents pruning while updating the marker.
+    pub fn set_pinned(&mut self, pinned: bool) -> Result<()> {
+        let marker = self.directory.join(PIN);
+        if is_pinned(&self.directory)? != pinned {
+            let update = if pinned {
+                File::create_new(marker).map(drop)
+            } else {
+                fs::remove_file(marker)
+            };
+            // Concurrent readers may have already made the same change.
+            if let Err(error) = update {
+                if is_pinned(&self.directory)? != pinned {
+                    return Err(error.into());
+                }
+            }
+        }
+        self.info.pinned = pinned;
+        Ok(())
+    }
+
     pub fn resources(&self) -> Result<Value> {
         let json: String =
             self.store

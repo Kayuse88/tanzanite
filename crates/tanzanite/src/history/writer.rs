@@ -10,7 +10,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    catalog::{entries, DB, LOCK},
+    catalog::{entries, is_pinned, DB, LOCK},
     Store,
 };
 use crate::session::{data_dir, host_id, private_dir};
@@ -131,14 +131,16 @@ impl Writer {
 fn prune(dir: &Path) -> Result<()> {
     for info in entries(dir)?
         .into_iter()
-        .filter(|r| r.state != "running")
+        .filter(|r| r.state != "running" && !r.pinned)
         .skip(RETAIN)
     {
         let run = dir.join(info.id);
         let Ok(lease) = File::options().read(true).write(true).open(run.join(LOCK)) else {
             continue;
         };
-        if lease.try_lock().is_err() {
+        // A reader may have pinned this run since the directory scan.
+        // Recheck under the exclusive lock and keep the run on any error.
+        if lease.try_lock().is_err() || is_pinned(&run).unwrap_or(true) {
             continue;
         }
         // Delete only known files. Never recursively remove unrelated user files.
@@ -260,6 +262,41 @@ mod tests {
         assert!(open_in(&dir, &id).is_err());
         assert_eq!(entries(&dir)?.len(), RETAIN + 1);
         active.finish(true)?;
+        assert_eq!(entries(&dir)?.len(), RETAIN);
+        Ok(())
+    }
+
+    #[test]
+    fn pinned_runs_do_not_count_toward_retention() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let dir = root.join("runs").join(host_id(root));
+        let old = start(root, 1)?;
+        let id = old.id.to_string();
+        drop(old); // An interrupted run's end time depends on its database mtime.
+        let mut run = open_in(&dir, &id)?;
+        let end = run.info.ended_at;
+        assert!(!run.info.pinned);
+        run.set_pinned(true)?;
+        run.set_pinned(true)?;
+        assert_eq!(run.session()?["pinned"], true);
+        drop(run);
+
+        for i in 0..RETAIN + 1 {
+            start(root, 10 + i as u64)?.finish(true)?;
+        }
+        let runs = entries(&dir)?;
+        assert_eq!(runs.len(), RETAIN + 1);
+        assert_eq!(runs[RETAIN].id, id);
+        assert!(runs[RETAIN].pinned);
+        assert_eq!(runs[RETAIN].ended_at, end);
+        let mut run = open_in(&dir, &id)?;
+        run.set_pinned(false)?;
+        run.set_pinned(false)?;
+        drop(run);
+        assert!(!open_in(&dir, &id)?.info.pinned);
+        prune(&dir)?;
+        assert!(open_in(&dir, &id).is_err());
         assert_eq!(entries(&dir)?.len(), RETAIN);
         Ok(())
     }

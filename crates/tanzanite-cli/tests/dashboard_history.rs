@@ -51,12 +51,29 @@ async fn check_history(
     let data =
         async |path: &str| -> Result<Value> { Ok(serde_json::from_str(&read(path).await?)?) };
     let runs = data("runs").await?;
+    let pin = |run_id: &str, pinned: bool| {
+        client
+            .post(format!("{origin}/api/runs/{run_id}/pin"))
+            .header("origin", &origin)
+            .header("x-tanzanite", "dashboard")
+            .json(&json!({ "pinned": pinned }))
+    };
+    ensure!(pin(id, true).send().await?.status() == StatusCode::UNAUTHORIZED);
+    let update = async |run_id: &str, pinned: bool| -> Result<StatusCode> {
+        Ok(pin(run_id, pinned)
+            .header("x-tanzanite-token", token)
+            .send()
+            .await?
+            .status())
+    };
+    ensure!(update(&current.run_id, true).await? == StatusCode::NOT_FOUND);
     let current_as_recording = get(&format!("runs/{}", current.run_id))
         .header("x-tanzanite-token", token)
         .send()
         .await?;
     ensure!(current_as_recording.status() == StatusCode::NOT_FOUND);
     if !same_host {
+        ensure!(update(id, false).await? == StatusCode::NOT_FOUND);
         ensure!(runs == json!([]), "other Host can list a recording");
         for suffix in ["", "/telemetry", "/logs?name=api&source=stdout"] {
             let response = get(&format!("runs/{id}{suffix}"))
@@ -70,6 +87,11 @@ async fn check_history(
     ensure!(runs.as_array().is_some_and(|rows| rows.len() == 1));
     let past = &runs[0];
     ensure!(past["id"] == *id && past["state"] == "completed");
+    ensure!(past["pinned"] == true); // Set by the CLI while the Host was offline.
+    for pinned in [false, true] {
+        ensure!(update(id, pinned).await? == StatusCode::NO_CONTENT);
+        ensure!(data("runs").await?[0]["pinned"] == pinned);
+    }
     ensure!(
         past["endedAt"].as_u64().context("missing end time")?
             >= past["startedAt"].as_u64().context("missing start time")?
@@ -180,6 +202,34 @@ async fn dashboard_reads_completed_runs_only_for_its_host() -> Result<()> {
             .await??
             .success());
         result?;
+        if folder == "original" {
+            let id = previous.as_ref().unwrap_or(&current).run_id.as_str();
+            let (action, pinned) = if viewer {
+                ("unpin", false)
+            } else {
+                ("pin", true)
+            };
+            let output = support::checked(
+                cli().args(["history", action, id, "--json"]),
+                Duration::from_secs(30),
+            )
+            .await?;
+            ensure!(
+                serde_json::from_str::<Value>(&output)?
+                    == json!({
+                        "command": format!("history {action}"), "ok": true,
+                        "run_id": id, "pinned": pinned
+                    })
+            );
+            let list = support::checked(cli().args(["history", "--json"]), Duration::from_secs(30))
+                .await?;
+            let history: Value = serde_json::from_str(&list)?;
+            ensure!(history["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["run_id"] == id && r["pinned"] == pinned));
+        }
         previous.get_or_insert(current);
     }
     Ok(())
